@@ -17,4 +17,4 @@ for(const date of ['2020-01-01','']){
 assert.equal(NEV.timeLayout({patents:[],companies:[],edges:[]},d3).extent,null);
 console.log('Time force layout: counts, extent, filtered extent, bounds, upward force, single date, missing date, empty passed');
 
-assert.ok(s.patents.every(p=>Math.abs(p.y-s.axisY)<=32.001),'Patents remain near time axis');
+assert.ok(s.patents.every(p=>Math.abs(p.y-s.axisY)<=s.bandHalfHeight+.001),'Patents remain near time axis');

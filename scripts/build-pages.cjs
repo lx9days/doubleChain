@@ -7,7 +7,7 @@ for(const name of ['index.html','style.css','model.js','d3.min.js','industry.js'
  if(name==='app.js')content=content.replaceAll("fetch('/nev/","fetch('./");
  fs.writeFileSync(path.join(target,name),content);
 }
-fs.copyFileSync('data-derived/nev/demo-listed-300-v1/demo-data.json',path.join(target,'data.json'));
+fs.copyFileSync('data-derived/nev/demo-listed-3000-v1/demo-data.json',path.join(target,'data.json'));
 fs.appendFileSync(path.join(target,'app.js'),`
 // GitHub Pages has no Node API backend.
 assistantPanel.innerHTML='<h2>静态演示版</h2><p>三个视图及本地筛选可用。AI 搜索、报告和交互意图分析需运行本地 Node 服务。</p>';

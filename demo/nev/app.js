@@ -7,18 +7,31 @@ function toggleGroup(key,value,multi=false){
 }
 const $=id=>document.getElementById(id), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let data,geo,view,scene,state={keyword:'',min:'',max:'',stage:'',region:'',mode:'real',from:'',to:'',verified:false},selection=null;
-let showCompanyNames=false,retainIndustry=false,retainMap=false;
-let matchedView;
+let showCompanyNames=false,retainIndustry=true,retainMap=true;
+let matchedView,layoutCacheKey,layoutCache,layoutWorker,updateVersion=0;
+function computeTimeline(v){
+ if(layoutWorker)layoutWorker.terminate();
+ const modelUrl=new URL('model.js',location.href).href,d3Url=new URL('d3.min.js',location.href).href;
+ const code=`importScripts(${JSON.stringify(modelUrl)},${JSON.stringify(d3Url)});onmessage=e=>{try{const s=NEV.timeLayout(e.data,d3,false);delete s.scale;postMessage({scene:s});}catch(err){postMessage({error:err.message});}};`;
+ const url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));const worker=new Worker(url);URL.revokeObjectURL(url);layoutWorker=worker;
+ return new Promise((resolve,reject)=>{worker.onmessage=e=>{worker.terminate();if(e.data.error){reject(Error(e.data.error));return;}const s=e.data.scene;s.scale=d3.scaleUtc().domain(s.extent||[new Date(0),new Date(86400000)]).range([110,s.width-110]);resolve(s);};worker.onerror=e=>{worker.terminate();reject(Error(e.message));};worker.postMessage(v);});
+}
 let camera={x:0,y:0,w:1800,h:1080},drag=null;
 const colors=['#789c8c','#438caa','#218f86','#deab57','#8495bd','#889c74'];
 const short=s=>s.replace(/省|市|壮族自治区|回族自治区|维吾尔自治区|自治区|特别行政区/g,'');
 function stat(n,label){return `<div><strong>${n}</strong><small>${label}</small></div>`;}
-function update(){
- matchedView=NEV.filter(data,state);view=NEV.filter(data,{...state,...(retainIndustry?{stage:''}:{}),...(retainMap?{region:''}:{})});scene=primaryMode==='timeline'?NEV.timeLayout(view,d3,showCompanyNames):NEV.layout(view);
+async function update(){
+ const version=++updateVersion;
+ matchedView=NEV.filter(data,state);view=NEV.filter(data,{...state,...(retainIndustry?{stage:''}:{}),...(retainMap?{region:''}:{})});const layoutKey=primaryMode+':'+view.patents.map(p=>p.patent_id).join(',');if(layoutCacheKey!==layoutKey){
+ drawMap();drawIndustry(data,NEV.filter(data,{...state,stage:'',...(retainMap?{region:''}:{})}),state.stage,(stage,multi)=>toggleGroup('stage',stage,multi));
+ $('graph-caption').textContent='正在后台计算布局，其他视图可继续操作…';
+ let next;try{next=primaryMode==='timeline'?await computeTimeline(view):NEV.layout(view);}catch(e){if(version===updateVersion)$('graph-caption').textContent='布局失败：'+e.message;return;}
+ if(version!==updateVersion)return;layoutCacheKey=layoutKey;layoutCache=next;
+ }scene=layoutCache;
  if(selection&&!((selection.kind==='patent'?view.patents:view.companies).some(p=>(p.patent_id||p.company_id)===selection.id)))selection=null;
  $('stats').innerHTML=stat(view.patents.length,'当前专利')+stat(view.companies.length,'关联企业')+stat(view.patents.filter(p=>p.application_date).length,'来源申请日期')+((retainIndustry||retainMap)?stat(matchedView.patents.length,'匹配专利'): '');
  $('mode').disabled=scene.force;
- $('minimap').style.display=scene.force?'none':'';
+ $('minimap').style.display='';
  $('from').disabled=$('to').disabled=state.mode==='id';
  $('active').textContent=[retainIndustry&&state.stage&&'产业链：联动高亮',retainMap&&state.region&&'地图：联动高亮',state.patentIds&&`AI 筛选：${state.patentIds.length} 条`,state.stage&&`产业环节：${state.stage.split('|').map(id=>NEV.stages.find(s=>s[0]===id)?.[1]).join('、')}`,state.region&&`地域：${state.region}`,state.mode==='demo'&&'模拟时间模式：不支持真实技术趋势结论',state.min&&state.max&&Number(state.min)>Number(state.max)&&'ID 起值大于止值，请调整'].filter(Boolean).join('  /  ')||'当前展示全部筛选结果 · 点击环节柱子可筛选，再次点击取消';
  const base=NEV.filter(data,{...state,stage:'',...(retainMap?{region:''}:{})});
@@ -35,7 +48,7 @@ function drawGraph(){
  const linkedC=new Set(selection?.kind==='patent'?view.edges.filter(e=>e.patent_id===selection.id).map(e=>e.company_id):selection?[selection.id]:[]);
  let svg=`<line x1="50" y1="920" x2="${scene.width-50}" y2="920" stroke="#adc4d3" stroke-width="2" stroke-dasharray="6 6"/>`;
  svg+=view.edges.map(e=>{const p=pm.get(e.patent_id),c=cm.get(e.company_id),on=!selection||linkedP.has(p.patent_id)&&linkedC.has(c.company_id);return `<path d="M${c.x},${c.y+20} C${c.x},${c.y+100} ${p.x},810 ${p.x},900" stroke="${on?'#3b9f99':'#dee6eb'}" opacity="${selection?(on?1:.3):.35}" stroke-width="${selection&&on?3:1.5}" fill="none"/>`;}).join('');
- svg+=scene.companies.map(c=>`<g class="node" data-kind="company" data-id="${c.company_id}" opacity="${!selection||linkedC.has(c.company_id)?1:.25}"><title>${esc(c.name)} · ${c.degree} 条专利</title><rect x="${c.x-87}" y="${c.y-19}" width="174" height="38" rx="7" fill="#e4f3ef" stroke="#5aaba1"/><text x="${c.x}" y="${c.y-2}" text-anchor="middle" font-size="11" fill="#24685f">${esc(c.name.length>13?c.name.slice(0,12)+'…':c.name)}</text><text x="${c.x}" y="${c.y+12}" text-anchor="middle" font-size="9" fill="#6a9991">当前 ${c.degree} 条关联专利</text></g>`).join('');
+ svg+=scene.companies.map(c=>`<g class="node" data-kind="company" data-id="${c.company_id}" opacity="${!selection||linkedC.has(c.company_id)?1:.25}"><title>${esc(c.name)} · ${c.degree} 条专利 · 数据内 ${c.subsidiaryCount||0} 家子公司</title><rect x="${c.x-87}" y="${c.y-19}" width="174" height="38" rx="7" fill="#e4f3ef" stroke="#5aaba1"/><text x="${c.x}" y="${c.y-2}" text-anchor="middle" font-size="11" fill="#24685f">${esc(c.name.length>13?c.name.slice(0,12)+'…':c.name)}</text><text x="${c.x}" y="${c.y+12}" text-anchor="middle" font-size="9" fill="#6a9991">当前 ${c.degree} 条关联专利</text></g>`).join('');
  svg+=scene.patents.map(p=>{const date=state.mode==='id'?`ID ${p.patent_id}`:state.mode==='real'?(p.application_date||'申请日期缺失'):`${p.display_date}${p.application_date?' · 真实':' · 模拟'}`;return `<g class="node" data-kind="patent" data-id="${p.patent_id}" opacity="${!selection||linkedP.has(p.patent_id)?1:.25}"><title>${esc(p.title)}\n${esc(date)}</title><rect x="${p.x-87}" y="900" width="174" height="68" rx="7" fill="#eef3fa" stroke="#98b0d0"/><text x="${p.x}" y="919" text-anchor="middle" font-size="11" fill="#3d5e7d">${esc(p.title.slice(0,13))}</text><text x="${p.x}" y="935" text-anchor="middle" font-size="11" fill="#3d5e7d">${esc(p.title.slice(13,26))}${p.title.length>26?'…':''}</text><text x="${p.x}" y="954" text-anchor="middle" font-size="9" fill="${state.mode==='demo'&&!p.application_date?'#aa772d':'#8192a5'}">${esc(date)}</text></g>`;}).join('');
  if(!scene.patents.length)svg+='<text x="350" y="500" class="empty-message">没有匹配记录，请调整筛选条件</text>';
  $('graph').innerHTML=svg;
@@ -60,31 +73,34 @@ function drawTimeGraph(){
  const pm=new Map(scene.patents.map(p=>[p.patent_id,p])),cm=new Map(scene.companies.map(c=>[c.company_id,c]));
  const activeEdges=view.edges.filter(e=>!selection||(selection.kind==='company'?e.company_id===selection.id:e.patent_id===selection.id));
  const ps=new Set(activeEdges.map(e=>e.patent_id)),cs=new Set(activeEdges.map(e=>e.company_id));
- document.querySelector('.graph-panel .legend').innerHTML='颜色表示申请主体所在大区；大点为企业，小点为专利。省份仍可点击探索。'+macroLegend();
+ if(selection?.kind==='company'){cs.add(selection.id);for(const r of view.relations||[]){if(r.source_company_id===selection.id||r.target_company_id===selection.id){cs.add(r.source_company_id);cs.add(r.target_company_id);}}for(const e of view.edges){if(cs.has(e.company_id))ps.add(e.patent_id);}}
+
+ document.querySelector('.graph-panel .legend').innerHTML='<div class="timeline-legend-row"><span>大点：企业 · 小点：专利</span>'+macroLegend()+'<span class="region-swatch"><i style="background:#777"></i>未定位</span></div><details class="timeline-legend-details"><summary>编码说明</summary><p>颜色表示申请主体所在大区。灰色表示地址未定位。实线连接企业与申请专利；灰色虚线为母子关系，棕色点线为联营/合营，悬停查看方向。企业半径 = 5 + 4√直接关联专利数；母公司描边宽度 = 1 + 2.5√子公司数（全数据去重，不含联营合营）。</p></details>';
  let svg='<g class="time-axis"></g>';
  svg+=view.edges.map(e=>{const p=pm.get(e.patent_id),c=cm.get(e.company_id),on=ps.has(e.patent_id)&&cs.has(e.company_id);return `<line x1="${c.x}" y1="${c.y}" x2="${p.x}" y2="${p.y}" stroke="${on?regionColor(c):'#dbe5e8'}" opacity="${selection?(on?.8:.08):.16}" stroke-width="${selection&&on?2:1}"/>`;}).join('');
+ svg+='<g class="company-relations">'+(view.relations||[]).map(r=>{const a=cm.get(r.source_company_id),b=cm.get(r.target_company_id);if(!a||!b)return '';const on=!selection||(cs.has(a.company_id)&&cs.has(b.company_id));const label={subsidiary_of:'子公司 → 母公司',associate_of:'联营企业 → 上市公司',joint_venture_of:'合营企业 → 上市公司'}[r.relation]||r.relation;return `<path d="M${a.x},${a.y} L${b.x},${b.y}" fill="none" stroke="${r.relation==='subsidiary_of'?'#37474f':'#a36b30'}" stroke-dasharray="${r.relation==='subsidiary_of'?'6 3':'2 5'}" stroke-width="${selection&&on?3:1.4}" opacity="${on?(selection?.8:.25):.04}"><title>${esc(a.name)} → ${esc(b.name)}：${label}</title></path>`;}).join('')+'</g>';
  svg+=scene.patents.map(p=>`<g class="node" data-kind="patent" data-id="${p.patent_id}" opacity="${!selection||ps.has(p.patent_id)?1:.15}"><title>${esc(p.title)}\n申请日：${esc(p.application_date||'缺失')}</title><circle cx="${p.x}" cy="${p.y}" r="5" fill="${regionColor(cm.get(p.company_ids[0]))}" stroke="#fff" stroke-width="1"/></g>`).join('');
- svg+=scene.companies.map(c=>`<g class="node" data-kind="company" data-id="${c.company_id}" opacity="${!selection||cs.has(c.company_id)?1:.15}"><title>${esc(c.name)} · ${c.degree} 条专利</title><circle cx="${c.x}" cy="${c.y}" r="${Math.min(15,6+Math.sqrt(c.degree))}" fill="${regionColor(c)}" stroke="white"/>${showCompanyNames?`<text x="${c.x}" y="${c.y-19}" text-anchor="middle" font-size="11" fill="#24685f">${esc(c.name.slice(0,5))}${c.name.length>5?'…':''}</text>`: ''}</g>`).join('');
+ svg+=scene.companies.map(c=>`<g class="node" data-kind="company" data-id="${c.company_id}" opacity="${!selection||cs.has(c.company_id)?1:.15}"><title>${esc(c.name)} · ${c.degree} 条专利 · 数据内 ${c.subsidiaryCount||0} 家子公司</title><circle cx="${c.x}" cy="${c.y}" r="${NEV.companyRadius(c)}" fill="${regionColor(c)}" stroke="${c.subsidiaryCount?'#263a45':'white'}" stroke-width="${NEV.companyStroke(c)}"/>${showCompanyNames?`<text x="${c.x}" y="${c.y-19}" text-anchor="middle" font-size="11" fill="#24685f">${esc(c.name.slice(0,5))}${c.name.length>5?'…':''}</text>`: ''}</g>`).join('');
  if(!scene.patents.length)svg+='<text x="900" y="400" text-anchor="middle" fill="#8192a5">没有匹配记录，请调整筛选条件</text>';
  $('graph').innerHTML=svg;
  $('graph').querySelectorAll('.node text').forEach(n=>n.remove());
  if(scene.extent){
   const axis=d3.select($('graph')).select('.time-axis').attr('transform',`translate(0,${scene.axisY})`);
-  const ticks=scene.scale.ticks(8).filter(d=>+d>+scene.extent[0]&&+d<+scene.extent[1]);
+  const ticks=scene.scale.ticks(Math.max(8,Math.round(scene.width/230))).filter(d=>+d>+scene.extent[0]&&+d<+scene.extent[1]);
   const span=scene.extent[1]-scene.extent[0];
-  axis.call(d3.axisBottom(scene.scale).tickValues(span?[scene.extent[0],...ticks.filter(d=>scene.scale(d)>210&&scene.scale(d)<1590),scene.extent[1]]:[scene.extent[0]]).tickFormat(d3.utcFormat('%Y-%m-%d')).tickSize(85));
+  axis.call(d3.axisBottom(scene.scale).tickValues(span?[scene.extent[0],...ticks.filter(d=>scene.scale(d)>210&&scene.scale(d)<scene.width-210),scene.extent[1]]:[scene.extent[0]]).tickFormat(d3.utcFormat('%Y-%m-%d')).tickSize(scene.bandHalfHeight+25));
   axis.attr('color','#6d8595').selectAll('text').attr('font-size',12);
  }
- if(scene.patents.some(p=>!p.date))d3.select($('graph')).append('text').attr('x',1740).attr('y',790).attr('text-anchor','middle').attr('fill','#8192a5').text('日期缺失');
+ if(scene.patents.some(p=>!p.date))d3.select($('graph')).append('text').attr('x',scene.width-60).attr('y',scene.height-30).attr('text-anchor','middle').attr('fill','#8192a5').text('日期缺失');
  $('graph').querySelectorAll('.node').forEach(n=>n.addEventListener('click',()=>{if(drag?.moved)return;selection={kind:n.dataset.kind,id:n.dataset.id};drawGraph();drawMap();showDetail();}));
  drawMini();
 }
 function cameraUpdate(){
  const r=$('graph').getBoundingClientRect();camera.h=camera.w*r.height/Math.max(1,r.width);
  camera.x=Math.max(-200,Math.min(scene.width-100,camera.x));camera.y=Math.max(scene.minY-camera.h*.25,Math.min(scene.maxY-100,camera.y));
- $('graph').setAttribute('viewBox',`${camera.x} ${camera.y} ${camera.w} ${camera.h}`);drawMini();
+ $('graph').setAttribute('viewBox',`${camera.x} ${camera.y} ${camera.w} ${camera.h}`);const box=$('minimap').querySelector('rect');if(box){box.setAttribute('x',camera.x*280/scene.width);box.setAttribute('y',(camera.y-scene.minY)*100/scene.height);box.setAttribute('width',camera.w*280/scene.width);box.setAttribute('height',camera.h*100/scene.height);}
 }
-function readable(){if(scene.force){fit();return;}const r=$('graph').getBoundingClientRect();camera.w=r.width*1.7;camera.x=-20;camera.y=Math.max(0,1040-r.height*1.7);cameraUpdate();}
+function readable(){if(scene.force){const r=$('graph').getBoundingClientRect();camera.w=Math.min(scene.width,r.width*1.35);camera.h=camera.w*r.height/Math.max(1,r.width);const xs=scene.patents.map(p=>p.x).sort((a,b)=>a-b);const center=xs[Math.floor(xs.length/2)]||scene.width/2;camera.x=Math.max(0,Math.min(scene.width-camera.w,center-camera.w/2));camera.y=Math.max(0,scene.axisY-camera.h+scene.bandHalfHeight+70);cameraUpdate();return;}const r=$('graph').getBoundingClientRect();camera.w=r.width*1.7;camera.x=-20;camera.y=Math.max(0,1040-r.height*1.7);cameraUpdate();}
 function fit(){const r=$('graph').getBoundingClientRect();camera.w=Math.max(scene.width,scene.height*r.width/r.height);camera.x=(scene.width-camera.w)/2;camera.y=scene.minY-(camera.w*r.height/r.width-scene.height)/2;cameraUpdate();}
 function zoom(f,px=.5,py=.5){const w=camera.w,h=camera.h;camera.w=Math.min(Math.max(scene.width,scene.height)*1.8,Math.max(400,w*f));camera.x+=(w-camera.w)*px;camera.y+=(h-h*camera.w/w)*py;cameraUpdate();}
 function drawMini(){if(!scene)return;
@@ -158,7 +174,7 @@ function showDetail(){
  $('detail').innerHTML=`<h3>${esc(p.title)}</h3>ID：${p.patent_id} · ${esc(p.patent_type||'类型缺失')}<br>来源申请日：<b>${esc(p.application_date||'尚未补全')}</b><br>申请号：${esc(p.application_number)}<br>来源记录：${esc(p.date_source)}<br>IPC：${esc(p.ipc)}<details><summary>摘要与主权项</summary><p>${esc(p.abstract)}</p><p>${esc(p.claims)}</p></details><p>环节分类：单一流程测试规则</p>${es.map(e=>`<div><span class="badge">${esc(NEV.stages.find(s=>s[0]===e.stage_id)?.[1])}</span>${esc(e.evidence.join('、'))}</div>`).join('')}<p>申请主体（来源申请人字段）</p>${data.companies.filter(c=>p.company_ids.includes(c.company_id)).map(c=>`<button data-company="${c.company_id}">${esc(c.name)}</button>`).join('')}`;
  }else{
  const c=view.companies.find(c=>c.company_id===selection.id),r=NEV.region(c.address);
- $('detail').innerHTML=`<h3>${esc(c.name)}</h3>当前关联 ${c.degree} 条专利<br>样本首条地址：${esc(c.address)}<br>地址原值数量：${c.address_variants?.length||1}<br>省级归属：${r.name}<br>识别依据：${r.method} / ${r.evidence}<p>地址来源：上市公司专利数据 · 申请人地址<br>地址时间未知；未提供企业精确坐标。</p>${view.patents.filter(p=>p.company_ids.includes(c.company_id)).map(p=>`<p><button data-patent="${p.patent_id}">${esc(p.title)}</button></p>`).join('')}`;
+ $('detail').innerHTML=`<h3>${esc(c.name)}</h3>当前直接关联 ${c.degree} 条专利<br>3000条数据内子公司：${c.subsidiaryCount||0} 家（去重，仅 subsidiary_of）<br>样本首条地址：${esc(c.address)}<br>地址原值数量：${c.address_variants?.length||1}<br>省级归属：${r.name}<br>识别依据：${r.method} / ${r.evidence}<p>地址来源：上市公司专利数据 · 申请人地址<br>地址时间未知；未提供企业精确坐标。</p>${view.patents.filter(p=>p.company_ids.includes(c.company_id)).map(p=>`<p><button data-patent="${p.patent_id}">${esc(p.title)}</button></p>`).join('')}`;
  }
  $('detail').querySelectorAll('[data-company],[data-patent]').forEach(b=>b.onclick=()=>{selection={kind:b.dataset.company?'company':'patent',id:b.dataset.company||b.dataset.patent};drawGraph();drawMap();showDetail();const n=selection.kind==='company'?scene.companies.find(c=>c.company_id===selection.id):scene.patents.find(p=>p.patent_id===selection.id);camera.x=n.x-camera.w/2;camera.y=n.y-camera.h/2;cameraUpdate();});
 }
@@ -191,7 +207,7 @@ window.addEventListener('resize',()=>scene&&cameraUpdate());
 const primaryPanels={industry:$('industry-overview').closest('section'),timeline:$('graph').closest('section'),map:$('map').closest('section')};
 for(const [key,title] of [['industry','产业链'],['map','地图']]){
  const control=document.createElement('label');control.className='view-link-mode';
- control.innerHTML=`<input type="checkbox" id="retain-${key}" aria-label="${title}保留未选中数据">保留未选中数据`;
+ control.innerHTML=`<input type="checkbox" checked id="retain-${key}" aria-label="${title}保留未选中数据">保留未选中数据`;
  control.title='按住 Ctrl 点击可多选。开启：点击后联动高亮、减淡其他数据；关闭：点击后过滤数据';
  primaryPanels[key].querySelector('.heading').append(control);
  control.querySelector('input').onchange=e=>{if(key==='industry')retainIndustry=e.target.checked;else retainMap=e.target.checked;update();};
@@ -239,17 +255,18 @@ async function askAI(action){
  if(aiBusy||!view)return;
  const query=$('ai-query').value.trim();if(!query){$('ai-status').textContent='请先填写搜索要求或报告主题';return;}
  const ids=view.patents.map(p=>p.patent_id);
+ const started=performance.now();const waitTimer=setInterval(()=>{$('ai-status').textContent=`正在分析 ${ids.length} 件专利 · 已等待 ${Math.floor((performance.now()-started)/1000)} 秒（等待模型完整结果）`;},1000);
  aiBusy=true;$('ai-search').disabled=$('ai-report').disabled=true;$('ai-status').textContent=`正在分析 ${ids.length} 件专利…`;$('ai-result').replaceChildren();$('ai-download').hidden=true;
  try{
  const response=await fetch('/api/nev-assistant',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,query,ids,config:{baseUrl:$('ai-base').value.trim(),apiKey:$('ai-key').value.trim(),model:$('ai-model').value.trim(),temperature:Number($('ai-temperature').value)}})});
- const result=await response.json();if(!response.ok)throw Error(result.error||'请求失败');
- $('ai-status').textContent=`分析范围：${result.count} 件专利（请求时快照）`;
+ const result=await response.json();clearInterval(waitTimer);if(!response.ok)throw Error(result.error||'请求失败');
+ $('ai-status').textContent=`分析范围：${result.count} 件专利 · ${((performance.now()-started)/1000).toFixed(1)} 秒${result.cacheHit?" · 命中缓存":result.sharedRequest?" · 复用进行中的请求":""}`;
  if(action==='report'){aiReport=result.report;$('ai-result').textContent=aiReport;$('ai-download').hidden=false;}
  else{
  $('ai-result').innerHTML=`<p>${esc(result.summary)}</p><button id="ai-apply">应用 ${result.matches.length} 条匹配结果</button>`+result.matches.map(m=>`<p><b>[${esc(m.id)}] ${esc(data.patents.find(p=>p.patent_id===m.id)?.title)}</b><br>${esc(m.reason)}</p>`).join('');
  $('ai-apply').onclick=()=>{state.patentIds=result.matches.map(m=>m.id);update();$('ai-status').textContent=`已应用 ${result.matches.length} 条 AI 结果，与其他筛选条件取交集`;} ;
  }
- }catch(e){$('ai-status').textContent='未完成：'+e.message;}finally{aiBusy=false;$('ai-search').disabled=$('ai-report').disabled=false;}
+ }catch(e){$('ai-status').textContent='未完成：'+e.message;}finally{clearInterval(waitTimer);aiBusy=false;$('ai-search').disabled=$('ai-report').disabled=false;}
 }
 $('ai-search').onclick=()=>askAI('search');$('ai-report').onclick=()=>askAI('report');
 $('ai-clear').onclick=()=>{delete state.patentIds;update();$('ai-status').textContent='已清除 AI 筛选';};
@@ -259,7 +276,8 @@ const lensControl=document.createElement('label');lensControl.className='view-li
 lensControl.innerHTML='<input id="timeline-lens" type="checkbox" checked>名称透镜 <input id="lens-radius" aria-label="透镜半径" type="range" min="20" max="100" value="55" title="透镜半径">';
 primaryPanels.timeline.querySelector('.heading').append(lensControl);
 const lensOverlay=document.createElementNS('http://www.w3.org/2000/svg','svg');lensOverlay.id='excentric-lens';lensOverlay.setAttribute('aria-hidden','true');$('graph-wrap').append(lensOverlay);
-let lensPointer=null,lensIncludeDimmed=false;
+let lensPointer=null,lensIncludeDimmed=false,lensFrame=0;
+function scheduleLens(){if(!lensFrame)lensFrame=requestAnimationFrame(()=>{lensFrame=0;renderLens();});}
 function clearLens(){lensOverlay.replaceChildren();}
 function renderLens(){
  clearLens();if(!scene?.force||!$('timeline-lens').checked||!lensPointer||drag)return;
@@ -267,14 +285,14 @@ function renderLens(){
  lensOverlay.setAttribute('viewBox',`0 0 ${w} ${h}`);
  const matrix=$('graph').getScreenCTM();if(!matrix)return;
  const nodeScale=Math.hypot(matrix.a,matrix.b);
- const hits=[];
+ const hits=[];const lensItems=new Map([...scene.companies.map(c=>['company:'+c.company_id,c]),...scene.patents.map(p=>['patent:'+p.patent_id,p])]);
  $('graph').querySelectorAll('.node').forEach(el=>{
  if(!lensIncludeDimmed&&Number(el.getAttribute('opacity')??1)<1)return;
  const circle=el.querySelector('circle');if(!circle)return;
  const pt=new DOMPoint(Number(circle.getAttribute('cx')),Number(circle.getAttribute('cy'))).matrixTransform(matrix);
  const x=pt.x-r.left,y=pt.y-r.top;if(Math.hypot(x-mx,y-my)>radius)return;
- const item=el.dataset.kind==='company'?scene.companies.find(c=>c.company_id===el.dataset.id):scene.patents.find(p=>p.patent_id===el.dataset.id);
- hits.push({x,y,highlightRadius:(Number(circle.getAttribute('r'))+2)*nodeScale,name:item.name||item.title,color:circle.getAttribute('fill'),id:el.dataset.id});
+ const item=lensItems.get(el.dataset.kind+':'+el.dataset.id);
+ hits.push({x,y,highlightRadius:(Number(circle.getAttribute('r'))+Number(circle.getAttribute('stroke-width')||1)/2+2)*nodeScale,name:item.name||item.title,color:circle.getAttribute('fill'),id:el.dataset.id});
  });
  let svg=`<circle cx="${mx}" cy="${my}" r="${radius}" fill="#218f8609" stroke="#218f86" stroke-width="1.5"/><text x="${Math.max(8,Math.min(w-140,mx-radius))}" y="${Math.max(15,my-radius-9)}" fill="#24685f" font-size="12">${hits.length} 个节点</text>`;
  const sides=[[],[]];hits.sort((a,b)=>a.y-b.y||a.id.localeCompare(b.id)).forEach(n=>sides[n.x<mx?0:1].push(n));
@@ -295,7 +313,7 @@ function renderLens(){
  if(shown<hits.length)svg+=`<text x="12" y="${h-12}" font-size="12" fill="#926824">已显示 ${shown}/${hits.length} 个名称，请缩小透镜或放大画布查看其余节点</text>`;
  lensOverlay.innerHTML=svg;
 }
-$('graph').addEventListener('pointermove',e=>{const r=$('graph').getBoundingClientRect();lensPointer=[e.clientX-r.left,e.clientY-r.top];lensIncludeDimmed=e.ctrlKey;renderLens();});
+$('graph').addEventListener('pointermove',e=>{const r=$('graph').getBoundingClientRect();lensPointer=[e.clientX-r.left,e.clientY-r.top];lensIncludeDimmed=e.ctrlKey;scheduleLens();});
 $('graph').addEventListener('pointerleave',()=>{lensPointer=null;clearLens();});
 $('graph').addEventListener('pointerdown',clearLens);
 $('graph').addEventListener('wheel',clearLens);
@@ -316,3 +334,12 @@ $('ai-list-models').onclick=async()=>{
 window.addEventListener('keydown',e=>{if(e.key==='Control'){lensIncludeDimmed=true;renderLens();}});
 window.addEventListener('keyup',e=>{if(e.key==='Control'){lensIncludeDimmed=false;renderLens();}});
 window.addEventListener('blur',()=>{lensIncludeDimmed=false;clearLens();});
+// Keep exploration first; auxiliary workflows are available below the charts.
+function foldPanel(panel,title){const details=document.createElement('details');details.className='auxiliary-panel';const summary=document.createElement('summary');summary.textContent=title;details.append(summary,panel);return details;}
+const filterPanel=foldPanel(document.querySelector('section.filters'),'筛选条件');
+modeNav.before(filterPanel);
+const infoPanel=document.createElement('section');infoPanel.append(document.querySelector('.intro'),document.querySelector('.notice'));
+const dataNotes=foldPanel(infoPanel,'数据说明与统计');
+const aiTools=foldPanel(assistantPanel,'AI 搜索与报告');
+evidencePanel.after(aiTools,dataNotes);
+const compactStats=document.createElement('div');compactStats.className='compact-stats';compactStats.append($('stats'));document.querySelector('header').append(compactStats);

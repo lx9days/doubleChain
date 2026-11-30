@@ -27,3 +27,6 @@ _site/
 !/demo/*.html
 !/demo/*.css
 /demo/data.js
+!/data-derived/nev/demo-listed-3000-v1/
+/data-derived/nev/demo-listed-3000-v1/*
+!/data-derived/nev/demo-listed-3000-v1/demo-data.json
