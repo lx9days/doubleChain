@@ -84,25 +84,52 @@ function drawTimeGraph(){
  if(!scene.patents.length)svg+='<text x="900" y="400" text-anchor="middle" fill="#8192a5">没有匹配记录，请调整筛选条件</text>';
  $('graph').innerHTML=svg;
  $('graph').querySelectorAll('.node text').forEach(n=>n.remove());
- if(scene.extent){
-  const axis=d3.select($('graph')).select('.time-axis').attr('transform',`translate(0,${scene.axisY})`);
-  const ticks=scene.scale.ticks(Math.max(8,Math.round(scene.width/230))).filter(d=>+d>+scene.extent[0]&&+d<+scene.extent[1]);
-  const span=scene.extent[1]-scene.extent[0];
-  axis.call(d3.axisBottom(scene.scale).tickValues(span?[scene.extent[0],...ticks.filter(d=>scene.scale(d)>210&&scene.scale(d)<scene.width-210),scene.extent[1]]:[scene.extent[0]]).tickFormat(d3.utcFormat('%Y-%m-%d')).tickSize(scene.bandHalfHeight+25));
-  axis.attr('color','#6d8595').selectAll('text').attr('font-size',12);
- }
+ updateTimeAxis();
  if(scene.patents.some(p=>!p.date))d3.select($('graph')).append('text').attr('x',scene.width-60).attr('y',scene.height-30).attr('text-anchor','middle').attr('fill','#8192a5').text('日期缺失');
  $('graph').querySelectorAll('.node').forEach(n=>n.addEventListener('click',()=>{if(drag?.moved)return;selection={kind:n.dataset.kind,id:n.dataset.id};drawGraph();drawMap();showDetail();}));
  drawMini();
 }
+// Keep labels proportional to the visible canvas, independent of world size.
+function timeAxisTicks(scale,extent,camera,width,pixelSize){
+ const start=new Date(Math.max(+extent[0],+scale.invert(camera.x)));
+ const end=new Date(Math.min(+extent[1],+scale.invert(camera.x+camera.w)));
+ const count=Math.max(2,Math.floor(width/(pixelSize*8)));
+ const span=Math.max(0,+end-+start),day=86400000;
+ // Calendar-aligned intervals: years -> quarters -> months -> weeks -> days.
+ const candidates=[d3.utcDay,d3.utcDay.every(2),d3.utcWeek,d3.utcMonth,d3.utcMonth.every(3),d3.utcMonth.every(6),d3.utcYear,d3.utcYear.every(2),d3.utcYear.every(5),d3.utcYear.every(10)];
+ const durations=[day,2*day,7*day,30*day,91*day,182*day,365*day,730*day,1826*day,3652*day];
+ const index=durations.findIndex(duration=>duration>=span/count);
+ const interval=candidates[index<0?candidates.length-1:index];
+ const format=d3.utcFormat(index>=6?'%Y年':index>=3?'%Y-%m':'%Y-%m-%d');
+ const ticks=end>=start?interval.range(start,new Date(+end+1)):[];
+ const spacing=pixelSize*8*camera.w/Math.max(1,width);
+ // Preserve exact dataset endpoints only when visible and sufficiently separated.
+ for(const date of extent){if(+date<+start||+date>+end||ticks.some(t=>+t===+date))continue;
+  if(ticks.every(t=>Math.abs(scale(t)-scale(date))>=spacing))ticks.push(date);
+ }
+ return {ticks:ticks.sort((a,b)=>a-b),format};
+}
+function updateTimeAxis(){
+ if(!scene?.force||!scene.extent)return;
+ const rect=$('graph').getBoundingClientRect();
+ const pixelSize=Math.max(14,Math.min(20,rect.width*.012));
+ const fontSize=pixelSize*camera.w/Math.max(1,rect.width);
+ const {ticks:values,format}=timeAxisTicks(scene.scale,scene.extent,camera,rect.width,pixelSize);
+ const axis=d3.select($('graph')).select('.time-axis').attr('transform',`translate(0,${scene.axisY})`);
+ axis.call(d3.axisBottom(scene.scale).tickValues(values).tickFormat(format).tickSize(scene.bandHalfHeight+25).tickPadding(fontSize*.5));
+ axis.attr('color','#6d8595').selectAll('text').attr('font-size',fontSize)
+  .attr('text-anchor',d=>+d===+scene.extent[0]?'start':+d===+scene.extent[1]?'end':'middle');
+ axis.selectAll('path,line').attr('vector-effect','non-scaling-stroke');
+}
 function cameraUpdate(){
  const r=$('graph').getBoundingClientRect();camera.h=camera.w*r.height/Math.max(1,r.width);
  camera.x=Math.max(-200,Math.min(scene.width-100,camera.x));camera.y=Math.max(scene.minY-camera.h*.25,Math.min(scene.maxY-100,camera.y));
+ updateTimeAxis();
  $('graph').setAttribute('viewBox',`${camera.x} ${camera.y} ${camera.w} ${camera.h}`);const box=$('minimap').querySelector('rect');if(box){box.setAttribute('x',camera.x*280/scene.width);box.setAttribute('y',(camera.y-scene.minY)*100/scene.height);box.setAttribute('width',camera.w*280/scene.width);box.setAttribute('height',camera.h*100/scene.height);}
 }
 function readable(){if(scene.force){const r=$('graph').getBoundingClientRect();camera.w=Math.min(scene.width,r.width*1.35);camera.h=camera.w*r.height/Math.max(1,r.width);const xs=scene.patents.map(p=>p.x).sort((a,b)=>a-b);const center=xs[Math.floor(xs.length/2)]||scene.width/2;camera.x=Math.max(0,Math.min(scene.width-camera.w,center-camera.w/2));camera.y=Math.max(0,scene.axisY-camera.h+scene.bandHalfHeight+70);cameraUpdate();return;}const r=$('graph').getBoundingClientRect();camera.w=r.width*1.7;camera.x=-20;camera.y=Math.max(0,1040-r.height*1.7);cameraUpdate();}
 function fit(){const r=$('graph').getBoundingClientRect();camera.w=Math.max(scene.width,scene.height*r.width/r.height);camera.x=(scene.width-camera.w)/2;camera.y=scene.minY-(camera.w*r.height/r.width-scene.height)/2;cameraUpdate();}
-function zoom(f,px=.5,py=.5){const w=camera.w,h=camera.h;camera.w=Math.min(Math.max(scene.width,scene.height)*1.8,Math.max(400,w*f));camera.x+=(w-camera.w)*px;camera.y+=(h-h*camera.w/w)*py;cameraUpdate();}
+function zoom(f,px=.5,py=.5){const w=camera.w,h=camera.h;camera.w=Math.min(Math.max(scene.width,scene.height)*1.8,Math.max(scene.force?Math.max(1,scene.width/10000):400,w*f));camera.x+=(w-camera.w)*px;camera.y+=(h-h*camera.w/w)*py;cameraUpdate();}
 function drawMini(){if(!scene)return;
  if(((retainIndustry&&state.stage)||(retainMap&&state.region))&&matchedView){
  const ps=new Set(matchedView.patents.map(p=>p.patent_id)),cs=new Set(matchedView.companies.map(c=>c.company_id));
@@ -112,8 +139,24 @@ function drawMini(){if(!scene)return;
  view.edges.forEach((e,i)=>{if(!ps.has(e.patent_id)&&edges[i+offset])edges[i+offset].setAttribute('opacity','.035');});
  }
 const sx=280/scene.width,sy=100/scene.height;$('minimap').innerHTML=scene.patents.map(p=>`<circle cx="${p.x*sx}" cy="${(p.y-scene.minY)*sy}" r="1.5" fill="#7395bd"/>`).join('')+scene.companies.map(c=>`<circle cx="${c.x*sx}" cy="${(c.y-scene.minY)*sy}" r="1.5" fill="#168a7e"/>`).join('')+`<rect x="${camera.x*sx}" y="${(camera.y-scene.minY)*sy}" width="${camera.w*sx}" height="${camera.h*sy}" fill="#309d9518" stroke="#218f86" stroke-width="1"/>`;}
+let mapZoomKey='';
+const mapZoom=d3.zoom().extent([[0,0],[600,420]]).scaleExtent([1,12])
+ .translateExtent([[-100,-80],[700,500]]).clickDistance(5)
+ .filter(e=>(!e.button||e.type==='wheel')&&e.type!=='dblclick')
+ .on('zoom',e=>d3.select('#map .map-viewport').attr('transform',e.transform));
+function applyMapZoom(){
+ const svg=d3.select('#map'),node=svg.node();
+ const layer=document.createElementNS('http://www.w3.org/2000/svg','g');layer.setAttribute('class','map-viewport');
+ while(node.firstChild)layer.append(node.firstChild);
+ node.append(layer);
+ svg.call(mapZoom).on('dblclick.zoom',null);
+ const key=primaryMode==='map'&&!retainMap&&!mapMultiPicking?state.region:'national-'+primaryMode;
+ if(key!==mapZoomKey){mapZoomKey=key;svg.call(mapZoom.transform,d3.zoomIdentity);}
+ else d3.select(layer).attr('transform',d3.zoomTransform(node));
+}
 function drawMap(){
  renderMap();
+ applyMapZoom();
  const groupActive=((retainIndustry&&state.stage)||(retainMap&&state.region));
  const regions=new Set((groupActive?matchedView:view).companies.map(c=>NEV.region(c.address).name));
  let selectedRegions=null;
@@ -202,7 +245,7 @@ $('graph').addEventListener('pointerdown',e=>{if(e.button!==0)return;drag={x:e.c
 window.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>4)drag.moved=true;const scale=camera.w/$('graph').getBoundingClientRect().width;camera.x=drag.cx-dx*scale;camera.y=drag.cy-dy*scale;cameraUpdate();});
 window.addEventListener('pointerup',()=>setTimeout(()=>{drag=null;},0));
 $('minimap').addEventListener('pointerdown',e=>{const r=$('minimap').getBoundingClientRect();camera.x=(e.clientX-r.left)/r.width*scene.width-camera.w/2;camera.y=(e.clientY-r.top)/r.height*scene.height+scene.minY-camera.h/2;cameraUpdate();});
-window.addEventListener('resize',()=>scene&&cameraUpdate());
+window.addEventListener('resize',()=>{if(scene)cameraUpdate();if(data&&view)drawIndustry(data,NEV.filter(data,{...state,stage:'',...(retainMap?{region:''}:{})}),state.stage,(stage,multi)=>toggleGroup('stage',stage,multi));});
 // Move existing panels rather than recreate them: filters, selection and handlers survive.
 const primaryPanels={industry:$('industry-overview').closest('section'),timeline:$('graph').closest('section'),map:$('map').closest('section')};
 for(const [key,title] of [['industry','产业链'],['map','地图']]){
@@ -215,6 +258,13 @@ for(const [key,title] of [['industry','产业链'],['map','地图']]){
 const evidencePanel=$('detail').closest('section');
 const mapBody=document.createElement('div');mapBody.className='map-body';$('map').before(mapBody);mapBody.append($('map'));
 const mapColorControl=document.createElement('label');mapColorControl.innerHTML='地图颜色 <select id="map-color-mode"><option value="province">大区分类</option><option value="count">企业数量</option></select>';primaryPanels.map.querySelector('.heading').append(mapColorControl);
+const mapTools=document.createElement('span');mapTools.className='map-tools';
+for(const [label,factor] of [['＋',1.5],['－',1/1.5],['复位',0]]){
+ const button=document.createElement('button');button.textContent=label;
+ button.setAttribute('aria-label',factor===0?'地图复位':factor>1?'放大地图':'缩小地图');
+ button.onclick=()=>{const svg=d3.select('#map');if(factor)svg.call(mapZoom.scaleBy,factor);else svg.call(mapZoom.transform,d3.zoomIdentity);};mapTools.append(button);
+}
+primaryPanels.map.querySelector('.heading').append(mapTools);
 const mapColorLegend=document.createElement('div');mapColorLegend.id='map-color-legend';mapBody.after(mapColorLegend);
 $('map-color-mode').onchange=e=>{mapColorMode=e.target.value;drawMap();};
 const mapDrill=document.createElement('div');mapDrill.id='map-drill';mapDrill.hidden=true;mapBody.append(mapDrill);
