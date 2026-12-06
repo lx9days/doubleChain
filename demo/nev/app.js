@@ -1,3 +1,4 @@
+const datasetVersion=new URLSearchParams(location.search).get('dataset')==='300'?'300':'3000';
 let mapMultiPicking=false;
 function toggleGroup(key,value,multi=false){
  if(key==='region')mapMultiPicking=multi;
@@ -36,9 +37,9 @@ async function update(){
  $('active').textContent=[retainIndustry&&state.stage&&'产业链：联动高亮',retainMap&&state.region&&'地图：联动高亮',state.patentIds&&`AI 筛选：${state.patentIds.length} 条`,state.stage&&`产业环节：${state.stage.split('|').map(id=>NEV.stages.find(s=>s[0]===id)?.[1]).join('、')}`,state.region&&`地域：${state.region}`,state.mode==='demo'&&'模拟时间模式：不支持真实技术趋势结论',state.min&&state.max&&Number(state.min)>Number(state.max)&&'ID 起值大于止值，请调整'].filter(Boolean).join('  /  ')||'当前展示全部筛选结果 · 点击环节柱子可筛选，再次点击取消';
  const base=NEV.filter(data,{...state,stage:'',...(retainMap?{region:''}:{})});
  $('graph-caption').textContent=state.mode==='id'?'底部按专利 ID 升序排列 · ID 不表示申请年代':state.mode==='real'?'底部按来源申请日排序，日期缺失记录置后 · 等间距排列，不表示时长':'底部按模拟展示日期排序 · 等间距排列，不表示时长';
- if(scene.force)$('graph-caption').textContent='申请日时间轴 · 专利受对应日期位置吸引，企业度越低向上吸力越强 · 专利固定在时间轴附近；垂直位置不表示排名';
+ if(scene.force)$('graph-caption').textContent='申请日时间轴 · 专利受对应日期位置吸引，企业专利数量越少相对越靠上 · 专利固定在时间轴附近；垂直位置不表示排名';
  document.querySelector('.graph-panel .legend').innerHTML=scene.force?'<i class="company-key"></i>企业（上方） <i class="patent-key"></i>专利散点<span>连线表示申请关系 · 悬停查看日期，点击查看详情</span>':'<i class="company-key"></i>企业（越高：当前关联专利越多） <i class="patent-key"></i>专利<span>实线为申请关联；顺序不表示技术传承</span>';
- drawGraph();drawMap();showDetail();readable();drawIndustry(data,base,state.stage,(stage,multi)=>toggleGroup('stage',stage,multi));
+ drawGraph();drawMap();showDetail();fit();drawIndustry(data,base,state.stage,(stage,multi)=>toggleGroup('stage',stage,multi));
 }
 function drawGraph(){
  document.getElementById('excentric-lens')?.replaceChildren();
@@ -217,7 +218,7 @@ function showDetail(){
  $('detail').innerHTML=`<h3>${esc(p.title)}</h3>ID：${p.patent_id} · ${esc(p.patent_type||'类型缺失')}<br>来源申请日：<b>${esc(p.application_date||'尚未补全')}</b><br>申请号：${esc(p.application_number)}<br>来源记录：${esc(p.date_source)}<br>IPC：${esc(p.ipc)}<details><summary>摘要与主权项</summary><p>${esc(p.abstract)}</p><p>${esc(p.claims)}</p></details><p>环节分类：单一流程测试规则</p>${es.map(e=>`<div><span class="badge">${esc(NEV.stages.find(s=>s[0]===e.stage_id)?.[1])}</span>${esc(e.evidence.join('、'))}</div>`).join('')}<p>申请主体（来源申请人字段）</p>${data.companies.filter(c=>p.company_ids.includes(c.company_id)).map(c=>`<button data-company="${c.company_id}">${esc(c.name)}</button>`).join('')}`;
  }else{
  const c=view.companies.find(c=>c.company_id===selection.id),r=NEV.region(c.address);
- $('detail').innerHTML=`<h3>${esc(c.name)}</h3>当前直接关联 ${c.degree} 条专利<br>3000条数据内子公司：${c.subsidiaryCount||0} 家（去重，仅 subsidiary_of）<br>样本首条地址：${esc(c.address)}<br>地址原值数量：${c.address_variants?.length||1}<br>省级归属：${r.name}<br>识别依据：${r.method} / ${r.evidence}<p>地址来源：上市公司专利数据 · 申请人地址<br>地址时间未知；未提供企业精确坐标。</p>${view.patents.filter(p=>p.company_ids.includes(c.company_id)).map(p=>`<p><button data-patent="${p.patent_id}">${esc(p.title)}</button></p>`).join('')}`;
+ $('detail').innerHTML=`<h3>${esc(c.name)}</h3>当前直接关联 ${c.degree} 条专利<br>${datasetVersion}条数据内子公司：${c.subsidiaryCount||0} 家（去重，仅 subsidiary_of）<br>样本首条地址：${esc(c.address)}<br>地址原值数量：${c.address_variants?.length||1}<br>省级归属：${r.name}<br>识别依据：${r.method} / ${r.evidence}<p>地址来源：上市公司专利数据 · 申请人地址<br>地址时间未知；未提供企业精确坐标。</p>${view.patents.filter(p=>p.company_ids.includes(c.company_id)).map(p=>`<p><button data-patent="${p.patent_id}">${esc(p.title)}</button></p>`).join('')}`;
  }
  $('detail').querySelectorAll('[data-company],[data-patent]').forEach(b=>b.onclick=()=>{selection={kind:b.dataset.company?'company':'patent',id:b.dataset.company||b.dataset.patent};drawGraph();drawMap();showDetail();const n=selection.kind==='company'?scene.companies.find(c=>c.company_id===selection.id):scene.patents.find(p=>p.patent_id===selection.id);camera.x=n.x-camera.w/2;camera.y=n.y-camera.h/2;cameraUpdate();});
 }
@@ -294,7 +295,7 @@ for(const [key,panel] of Object.entries(primaryPanels)){
 explorer.after(evidencePanel);evidencePanel.classList.add('shared-evidence');
 document.querySelector('.workspace').remove();
 setPrimaryMode(primaryMode);
-Promise.all([fetch('/nev/data.json').then(r=>{if(!r.ok)throw Error('数据加载失败');return r.json();}),fetch('/nev/china-provinces.json').then(r=>{if(!r.ok)throw Error('地图加载失败');return r.json();})]).then(([d,g])=>{data=NEV.exclusive(d);geo=g;update();}).catch(e=>{$('active').textContent='加载失败：'+e.message;});
+Promise.all([fetch('/nev/data-'+datasetVersion+'.json').then(r=>{if(!r.ok)throw Error('数据加载失败');return r.json();}),fetch('/nev/china-provinces.json').then(r=>{if(!r.ok)throw Error('地图加载失败');return r.json();})]).then(([d,g])=>{data=NEV.exclusive(d);geo=g;document.querySelector('.tag').textContent=datasetVersion+' 条专利 · 流程测试集';document.querySelector('.notice').textContent='六流程各'+(Number(datasetVersion)/6)+'条，仅用于交互测试，不代表真实产业比例。申请日期来自源数据，未外部核验；地址时间未知，不代表研发发生地。';document.querySelector('footer').textContent='上市公司专利数据 / demo-listed-'+datasetVersion+'-v1 · '+d.patents.length+'条专利、'+d.companies.length+'个企业节点';update();}).catch(e=>{$('active').textContent='加载失败：'+e.message;});
 
 
 const assistantPanel=document.createElement('section');assistantPanel.className='panel ai-panel';
@@ -308,7 +309,7 @@ async function askAI(action){
  const started=performance.now();const waitTimer=setInterval(()=>{$('ai-status').textContent=`正在分析 ${ids.length} 件专利 · 已等待 ${Math.floor((performance.now()-started)/1000)} 秒（等待模型完整结果）`;},1000);
  aiBusy=true;$('ai-search').disabled=$('ai-report').disabled=true;$('ai-status').textContent=`正在分析 ${ids.length} 件专利…`;$('ai-result').replaceChildren();$('ai-download').hidden=true;
  try{
- const response=await fetch('/api/nev-assistant',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,query,ids,config:{baseUrl:$('ai-base').value.trim(),apiKey:$('ai-key').value.trim(),model:$('ai-model').value.trim(),temperature:Number($('ai-temperature').value)}})});
+ const response=await fetch('/api/nev-assistant',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,query,ids,dataset:datasetVersion,config:{baseUrl:$('ai-base').value.trim(),apiKey:$('ai-key').value.trim(),model:$('ai-model').value.trim(),temperature:Number($('ai-temperature').value)}})});
  const result=await response.json();clearInterval(waitTimer);if(!response.ok)throw Error(result.error||'请求失败');
  $('ai-status').textContent=`分析范围：${result.count} 件专利 · ${((performance.now()-started)/1000).toFixed(1)} 秒${result.cacheHit?" · 命中缓存":result.sharedRequest?" · 复用进行中的请求":""}`;
  if(action==='report'){aiReport=result.report;$('ai-result').textContent=aiReport;$('ai-download').hidden=false;}

@@ -21,7 +21,7 @@ async function handle(req,res){
    return reply(200,{models:[...new Set(body.data.map(m=>m.id).filter(id=>typeof id==='string'&&id))].sort()});
   }
   if(!key||!base||!model)return reply(503,{error:'请填写 API 配置，或在服务端配置 NEV_LLM_API_KEY、NEV_LLM_BASE_URL 和 NEV_LLM_MODEL。'});
-  const data=JSON.parse(fs.readFileSync(path.join(__dirname,'../data-derived/nev/demo-listed-3000-v1/demo-data.json'),'utf8'));
+  const data=JSON.parse(fs.readFileSync(path.join(__dirname,`../data-derived/nev/demo-listed-${input.dataset==='300'?'300':'3000'}-v1/demo-data.json`),'utf8'));
   if(!Array.isArray(input.ids))throw Error('缺少当前数据范围');
   const ids=new Set(input.ids),rows=data.patents.filter(p=>ids.has(p.patent_id)).map(p=>({id:p.patent_id,title:p.title,date:p.application_date,abstract:p.abstract,ipc:p.ipc,companies:data.companies.filter(c=>p.company_ids.includes(c.company_id)).map(c=>({name:c.name,address:c.address})),stages:data.patent_stage.filter(e=>e.patent_id===p.patent_id).map(e=>e.stage_id)}));
   if(!rows.length)throw Error('当前范围无专利');

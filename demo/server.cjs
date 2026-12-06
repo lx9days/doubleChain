@@ -24,6 +24,8 @@ const files = {
   '/nev/model.js': 'nev/model.js',
   '/nev/style.css': 'nev/style.css',
   '/nev/china-provinces.json': 'nev/china-provinces.json',
+  '/nev/data-300.json': '../data-derived/nev/demo-listed-300-v1/demo-data.json',
+  '/nev/data-3000.json': '../data-derived/nev/demo-listed-3000-v1/demo-data.json',
   '/nev/data.json': '../data-derived/nev/demo-listed-3000-v1/demo-data.json',
   '/': 'index.html',
   '/index.html': 'index.html',
