@@ -21,6 +21,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      - run: node --test demo/nev/analysis.test.cjs demo/nev/time-layout.test.cjs demo/nev/science-libra.test.cjs
       - run: node scripts/build-pages.cjs
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

@@ -3,7 +3,7 @@ function drawIndustry(data,base,selected,onStage){
  const series=[{key:'companies',name:'企业（家）',color:'#218f86'},{key:'patents',name:'专利（件）',color:'#7899b5'}];
  drawStageBars(rows,series,selected,onStage);
 }
-function drawStageBars(rows,series,selected,onStage){
+function drawStageBars(rows,series,selected,onStage,delegateClick=false){
  const svg=d3.select('#industry-overview');svg.selectAll('*').remove();
  const width=Math.max(420,svg.node().getBoundingClientRect().width),height=Math.max(220,svg.node().getBoundingClientRect().height),left=85,right=width-18,bottom=height-95,top=42;
  svg.attr('viewBox',`0 0 ${width} ${height}`);
@@ -13,7 +13,7 @@ function drawStageBars(rows,series,selected,onStage){
  svg.append('text').attr('x',24).attr('y',25).attr('fill','#718692').text('数量');
  const bars=rows.flatMap(row=>series.map(s=>({row,s,value:row[s.key]})));
  const click=(e,d)=>onStage(d.row.id,e.ctrlKey);
- svg.append('g').selectAll('rect').data(bars).join('rect').attr('class','industry-bar').attr('role','button').attr('tabindex',0).attr('aria-label',d=>`${d.row.name} ${d.s.name} ${d.value}`).attr('aria-pressed',d=>selected.split('|').includes(d.row.id)).attr('x',d=>x(d.row.id)+sub(d.s.key)).attr('y',d=>y(d.value)).attr('width',sub.bandwidth()).attr('height',d=>bottom-y(d.value)).attr('fill',d=>d.s.color).attr('opacity',d=>!selected||selected.split('|').includes(d.row.id)?1:.3).style('cursor','pointer').on('click',click).on('keydown',(e,d)=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();click(e,d);}}).append('title').text(d=>`${d.row.name}：${d.s.name} ${d.value}，点击筛选`);
+ svg.append('g').selectAll('rect').data(bars).join('rect').attr('class','industry-bar').attr('role','button').attr('tabindex',0).attr('aria-label',d=>`${d.row.name} ${d.s.name} ${d.value}`).attr('aria-pressed',d=>selected.split('|').includes(d.row.id)).attr('x',d=>x(d.row.id)+sub(d.s.key)).attr('y',d=>y(d.value)).attr('width',sub.bandwidth()).attr('height',d=>bottom-y(d.value)).attr('fill',d=>d.s.color).attr('opacity',d=>!selected||selected.split('|').includes(d.row.id)?1:.3).style('cursor','pointer').on('click',delegateClick ? null : click).on('keydown',(e,d)=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();click(e,d);}}).append('title').text(d=>`${d.row.name}：${d.s.name} ${d.value}，点击筛选`);
  svg.append('g').selectAll('text').data(bars).join('text').attr('x',d=>x(d.row.id)+sub(d.s.key)+sub.bandwidth()/2).attr('y',d=>y(d.value)-7).attr('text-anchor','middle').attr('fill','#526e7b').attr('font-size',14).text(d=>d.value);
  series.forEach((s,i)=>{svg.append('rect').attr('x',width-(series.length-i)*Math.min(120,(width-70)/series.length)).attr('y',12).attr('width',13).attr('height',13).attr('fill',s.color);svg.append('text').attr('x',width-(series.length-i)*Math.min(120,(width-70)/series.length)+19).attr('y',24).attr('font-size',14).attr('fill','#526e7b').text(s.name);});
  svg.selectAll('text').attr('font-size',series.length>2 && width<800 ? 11 : 14);

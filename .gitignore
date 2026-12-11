@@ -7,6 +7,12 @@
 /data-derived/*
 !/data-derived/nev/
 /data-derived/nev/*
+!/data-derived/nev/science-public/
+/data-derived/nev/science-public/*
+!/data-derived/nev/science-public/science.json
+!/data-derived/nev/science-public/bridge.json
+!/data-derived/nev/science-public/patent-extra.json
+!/data-derived/nev/science-public/paper-extension.json
 !/data-derived/nev/demo-listed-300-v1/
 /data-derived/nev/demo-listed-300-v1/*
 !/data-derived/nev/demo-listed-300-v1/demo-data.json

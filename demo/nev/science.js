@@ -1,6 +1,7 @@
 'use strict';
 
 const byId = id => document.getElementById(id);
+const useLibra = !location.pathname.endsWith('/science.html');
 const plot = byId('graph-wrap');
 const overlay = d3.select('#overlay');
 const detail = byId('detail');
@@ -13,7 +14,7 @@ let graphTotal;
 const graphSize = (n,e) => n.toLocaleString('zh-CN')+' 个节点 · '+e.toLocaleString('zh-CN')+' 条边';
 let width, height, transform = d3.zoomIdentity;
 
-function prepare(data,sample,bridge) {
+function prepare(data,sample,bridge,extra) {
   const institutions = new Map(data.institutions.map(row => [row.id, {
     id:row.id, name:row.display_name, country:row.country_code, type:row.type,
     kind:'institution', candidates:new Set()
@@ -52,7 +53,7 @@ function prepare(data,sample,bridge) {
     }
     patents.set(id,{id,kind:'patent',name:p.title,date:p.application_date,authors:[...evidence.keys()],
       stages:(byStage.get(p.patent_id)||[]).map(e=>stageNames.get(e.stage_id)),evidence,
-      sources:[p.date_source],bridges:[],ipc:p.ipc});
+      sources:[p.date_source],bridges:[],ipc:p.ipc,applicants:extra.originals[id]});
   }
   for (const row of data.joint_patents) {
     const id = row.申请号;
@@ -69,6 +70,14 @@ function prepare(data,sample,bridge) {
     patent.applicants = row.申请人;
     patent.sources = [...new Set([...patent.sources,...row.来源记录])];
     patents.set(id,patent);
+  }
+  for (const row of extra.patents) {
+    if (patents.has(row.id)) throw new Error('增量申请号重复 '+row.id);
+    bridge[row.id] = row;
+    const evidence = new Map(Object.entries(row.companies).map(([name,sources]) =>
+      [enterprise(name,row.id),sources]));
+    patents.set(row.id,{...row,kind:'patent',authors:[...evidence.keys()],evidence,bridges:[],
+      stages:row.stages.map(key=>stageNames.get(key)||'待分类')});
   }
   records = [...papers,...patents.values()];
   for (const row of records) {
@@ -214,7 +223,7 @@ function setupViews(world) {
   const markers = [['HK',114.17,22.32],['MO',113.55,22.2],['SG',103.82,1.35]];
   mapLayer.selectAll('circle').data(markers.map(([code,x,y])=>({properties:{code},xy:projection([x,y])})))
     .join('circle').attr('cx',d=>d.xy[0]).attr('cy',d=>d.xy[1]).attr('r',1.4).attr('stroke','white');
-  mapSvg.call(mapZoom).on('dblclick.zoom',null);
+  enableNavigation(mapSvg,mapZoom);
   byId('map-fit').onclick = () => mapSvg.call(mapZoom.transform,d3.zoomIdentity);
   byId('clear-region').onclick = () => toggle(regions,'');
   for (const [id,group] of [['map',regions],['industry-overview',stages]]) {
@@ -235,7 +244,7 @@ function companions(base,stageMatch,regionMatch) {
       company:new Set(patents.flatMap(p=>p.authors)).size};
   });
   const series = Object.keys(colors).map(key=>({key,name:names[key],color:'rgb('+colors[key].join(',')+')'}));
-  drawStageBars(rows,series,[...stages].join('|'),(id,multi)=>toggle(stages,id,multi));
+  drawStageBars(rows,series,[...stages].join('|'),(id,multi)=>toggle(stages,id,multi),useLibra);
   const active = new Set(base.filter(stageMatch).flatMap(p=>p.participants));
   const groups = d3.group(active,i=>i.country);
   const mode = byId('map-mode').value;
@@ -251,7 +260,8 @@ function companions(base,stageMatch,regionMatch) {
     const shape = d3.select(this);
     shape.attr('fill',regions.has(code) ? '#d88a31' : counts.has(code) ? scale(counts.get(code)) : '#e5edf1')
       .style('cursor',counts.has(code) ? 'pointer' : null)
-      .on('click',counts.has(code) ? event=>toggle(regions,code,event.ctrlKey) : null);
+      .attr('data-region',counts.has(code) ? code : null)
+      .on('click',!useLibra && counts.has(code) ? event=>toggle(regions,code,event.ctrlKey) : null);
     shape.selectAll('title').data(code ? [code] : []).join('title').text(label);
   });
   const codes = [...new Set([...regions,...counts.keys()])].sort((a,b)=>(counts.get(b)||0)-(counts.get(a)||0));
@@ -347,8 +357,8 @@ function layout(keep = null) {
   const institutions = actors.filter(i=>i.kind==='institution');
   const patents = visible.filter(w=>w.kind==='patent');
   const papers = visible.filter(w=>w.kind==='paper');
-  const first = year ? Number(year) : scope==='paper' || linked ? 2015 : 2002;
-  const last = year ? first : scope==='paper' || linked ? 2025 : 2026;
+  const first = year ? Number(year) : 2002;
+  const last = year ? first : 2026;
   time.domain([Date.UTC(first,0,1),Date.UTC(last+1,0,1)]);
   nodes = [...visible,...actors];
 
@@ -505,37 +515,76 @@ const zoom = d3.zoom().scaleExtent([1,48]).on('zoom',event => {
     .call(d3.axisBottom(scale).tickValues(ticks).tickFormat(format));
 });
 
+function enableNavigation(svg,behavior) {
+  svg.call(behavior).on('dblclick.zoom',null);
+  // Keep the D3 transform API and multi-touch gestures. Libra owns mouse/pen input.
+  if (useLibra) svg.on('mousedown.zoom wheel.zoom',null);
+}
+
+function clearHover() {
+  tip.hidden = true;
+  lens.selectAll('*').remove();
+}
+
+function hoverNode(event,hit) {
+  overlay.style('cursor',hit ? 'pointer' : 'grab');
+  tip.hidden = !hit;
+  if (!hit) return;
+  tip.textContent = (hit.alias || hit.name)+' · '+(hit.date || hit.works.length+' 条关联');
+  const [x,y] = d3.pointer(event,overlay.node());
+  tip.style.left = Math.min(x+12,width-tip.offsetWidth-6)+'px';
+  tip.style.top = Math.max(4,y-tip.offsetHeight-10)+'px';
+}
+
+function lensEnabled() {
+  return primary==='时间线' && byId('lens').checked;
+}
+
+function navigateMini(event) {
+  const [x,y] = d3.pointer(event,mini.node());
+  overlay.call(zoom.translateTo,x*width/280,y*height/100);
+}
+
 async function start() {
-  const [science,world,sample,bridge] = await Promise.all([
-    d3.json('science.json'),d3.json('science-world.json'),d3.json('data-3000.json'),d3.json('bridge.json')
+  if (useLibra) {
+    document.title = 'Libra+ · '+document.title;
+    document.querySelector('header .tag').textContent = '科产双链 · Libra+';
+    byId('interaction-version').href = 'science.html';
+    byId('interaction-version').textContent = '原版 ↗';
+  }
+  const [science,world,sample,bridge,extra,supplement] = await Promise.all([
+    d3.json('science.json'),d3.json('science-world.json'),d3.json('data-3000.json'),d3.json('bridge.json'),
+    d3.json('patent-extra.json'),d3.json('paper-extension.json')
   ]);
-  prepare(science,sample,bridge);
+  science.papers.push(...supplement.papers);
+  science.institutions.push(...supplement.institutions);
+  prepare(science,sample,bridge,extra);
   byId('engine').onchange = () => layout(selected);
   byId('map-mode').onchange = () => layout(selected);
   renderer = GreenTimeline.create(byId('surface'),plot.clientWidth,plot.clientHeight);
-  overlay.call(zoom).on('dblclick.zoom',null)
-    .on('click',event => select(pick(event)))
-    .on('pointerleave',() => {tip.hidden=true;lens.selectAll('*').remove();})
-    .on('pointermove',event => {
-      const hit = event.buttons ? null : pick(event);
-      overlay.style('cursor',hit ? 'pointer' : 'grab');
-      if (!event.buttons && primary==='时间线' && byId('lens').checked) {
-        tip.hidden = true;
-        showLens(event);
-        return;
-      }
-      tip.hidden = !hit;
-      if (!hit) return;
-      tip.textContent = (hit.alias || hit.name)+' · '+(hit.date || hit.works.length+' 条关联');
-      const [x,y] = d3.pointer(event,overlay.node());
-      tip.style.left = Math.min(x+12,width-tip.offsetWidth-6)+'px';
-      tip.style.top = Math.max(4,y-tip.offsetHeight-10)+'px';
+  enableNavigation(overlay,zoom);
+  if (useLibra) {
+    const {mount} = await import('./science-libra.js');
+    mount({
+      d3, overlay, zoom, mapSvg, mapZoom, mini, industry:byId('industry-overview'),
+      pick, select, hoverNode, clearHover, lensEnabled, showLens, navigateMini,
+      stage:(id,multi)=>toggle(stages,id,multi),
+      region:(id,multi)=>toggle(regions,id,multi)
     });
-  byId('lens').onchange = () => lens.selectAll('*').remove();
-  mini.on('click',event=>{
-    const [x,y] = d3.pointer(event,mini.node());
-    overlay.call(zoom.translateTo,x*width/280,y*height/100);
-  });
+  } else {
+    overlay.on('click',event => select(pick(event)))
+      .on('pointerleave',clearHover)
+      .on('pointermove',event => {
+        const hit = event.buttons ? null : pick(event);
+        if (!event.buttons && lensEnabled()) {
+          hoverNode(event,null);
+          overlay.style('cursor',hit ? 'pointer' : 'grab');
+          showLens(event);
+        } else hoverNode(event,hit);
+      });
+    mini.on('click',navigateMini);
+  }
+  byId('lens').onchange = clearHover;
   byId('readable').onclick = () => overlay.call(zoom.transform,d3.zoomIdentity.translate(-width*1.5,-height*1.5).scale(4));
   byId('plus').onclick = () => overlay.call(zoom.scaleBy,1.5);
   byId('minus').onclick = () => overlay.call(zoom.scaleBy,1/1.5);

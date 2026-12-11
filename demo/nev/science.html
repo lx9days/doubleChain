@@ -5,7 +5,7 @@
 <title>科产融合 · 双链观测台</title>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="science.css">
-<header><div class="brand">双链<span>观测台</span></div><div class="title">新能源汽车 <span class="tag">科产双链</span></div><a href="./">返回专利视图 ↗</a><div class="compact-stats"><div id="stats" class="stats" role="status">加载双链数据中…</div></div></header>
+<header><div class="brand">双链<span>观测台</span></div><div class="title">新能源汽车 <span class="tag">科产双链</span></div><a href="patents.html">专利视图 ↗</a><a id="interaction-version" href="science-libra.html">Libra+ 版 ↗</a><div class="compact-stats"><div id="stats" class="stats" role="status">加载双链数据中…</div></div></header>
 <main>
 <details class="auxiliary-panel"><summary>筛选条件</summary><form class="filters" id="filters">
     <input type="search" id="query" aria-label="检索" placeholder="检索标题、申请号、DOI、企业或机构">
@@ -45,9 +45,10 @@
 </div></div>
 <section class="panel detail shared-evidence"><div class="heading"><h2 id="heading">机构索引</h2><button id="back" hidden>取消选择</button></div><div id="detail"></div></section>
 <p>企业和机构以关联日期中位数为初始位置，随后受边、背景拉力和排斥力影响。大小表示申请专利数或署名论文数。准确日期见详情。粉色连线表示机构级候选关系。</p>
-  <details class="auxiliary-panel"><summary>数据来源与匹配口径 · 专利 2002–2026 / 论文 2015–2025</summary>
-    <p>按英文标题检索，每个环节最多取前 900 条，至少一家署名机构来自中国，保留境外合作者。按 DOI 去重，缺失时使用 OpenAlex ID。环节可重叠，仅表示检索命中。样本无法用于推断总体产出、增长或区域强弱。</p>
-    <p>专利按申请号合并原 3000 件样本与 261 件高校候选。企业按名称去重，补充样本要求企业名称精确匹配独立申请人，2 件未匹配的保留原始名单。专利环节使用原分类规则，论文按检索命中统计。地图按来源地区汇总，跨链高校也计入机构。</p>
+  <details class="auxiliary-panel"><summary>数据来源与匹配口径 · 专利与论文 2002–2026</summary>
+    <p>论文按英文标题检索，至少一家署名机构来自中国，保留境外合作者。2015–2025 年保留原样本（每环节最多取前 900 条）。2002–2014 年及 2026 年每年从候选中最多补 10 篇，2002–2003 年扩充了电动汽车、混合动力汽车等检索词。按 DOI 去重，缺失时使用 OpenAlex ID。环节可重叠，仅表示检索命中。各年抽样量不同，不能据此推断总体产出、增长或区域强弱。</p>
+    <p>专利按申请号去重，保留原 3000 件和 261 件高校候选，新增 159 件多企业共同申请专利。企业按名称去重。高校候选中有 2 件未匹配到企业，保留申请人原文。</p>
+    <p>新增样本优先覆盖不同企业组合。同一申请号下的申请人名单、标题和日期须一致，名单中每个名称均须与该申请号的企业名称逐项精确匹配。详情列出申请人原文及各企业的来源记录。共同申请不代表独立企业间合作。专利环节沿用来源分类，地图按来源地区汇总，跨链高校也计入机构。</p>
     <p>候选专利来自上市公司联合申请样本，按申请号去重。23 组高校中英文名分别精确匹配独立申请人和唯一中国机构，排除名单多版本记录。机构匹配仅供核查，无法据此认定某篇论文产生了某件专利。</p>
   </details>
 </main>

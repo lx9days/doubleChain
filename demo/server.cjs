@@ -12,14 +12,19 @@ const {
   writePatentSequenceIndex
 } = require('./patent-sequence-service.cjs');
 
+const scienceFiles = ['science.json','bridge.json','patent-extra.json','paper-extension.json'];
+const scienceDir = scienceFiles.every(name=>fs.existsSync(path.join(__dirname,'../data-derived/nev/science-v1',name)))
+  ? 'science-v1' : 'science-public';
 const files = {
+  ...Object.fromEntries(scienceFiles.map(name=>['/nev/'+name,'../data-derived/nev/'+scienceDir+'/'+name])),
   '/nev/science-layout.js': 'nev/science-layout.js',
-  '/nev/bridge.json': '../data-derived/nev/science-v1/bridge.json',
   '/nev/science-world.json': 'nev/science-world.json',
   '/nev/science.html': 'nev/science.html',
+  '/nev/science-libra.html': 'nev/science.html',
+  '/nev/science-libra.js': 'nev/science-libra.js',
+  '/nev/libra.bundle.js': 'nev/libra.bundle.js',
   '/nev/science.js': 'nev/science.js',
   '/nev/science.css': 'nev/science.css',
-  '/nev/science.json': '../data-derived/nev/science-v1/science.json',
   '/nev/green.bundle.js': 'nev/green.bundle.js',
   '/nev/green-view.js': 'nev/green-view.js',
   '/nev/graphs.html': 'nev/graphs.html',
@@ -31,7 +36,9 @@ const files = {
   '/nev/explorer.js': 'nev/explorer.js',
   '/nev/d3.min.js': 'nev/d3.min.js',
   '/nev/industry.js': 'nev/industry.js',
-  '/nev/': 'nev/index.html',
+  '/nev/': 'nev/science.html',
+  '/nev/index.html': 'nev/science.html',
+  '/nev/patents.html': 'nev/index.html',
   '/nev/app.js': 'nev/app.js',
   '/nev/model.js': 'nev/model.js',
   '/nev/style.css': 'nev/style.css',
@@ -39,7 +46,6 @@ const files = {
   '/nev/data-300.json': '../data-derived/nev/demo-listed-300-v1/demo-data.json',
   '/nev/data-3000.json': '../data-derived/nev/demo-listed-3000-v1/demo-data.json',
   '/nev/data.json': '../data-derived/nev/demo-listed-3000-v1/demo-data.json',
-  '/': 'index.html',
   '/index.html': 'index.html',
   '/sequence-v003.html': 'sequence-v003.html',
   '/relation.html': 'relation.html',
@@ -82,6 +88,10 @@ function sendJson(res, statusCode, payload){
 
 http.createServer((req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
+  if(url.pathname === '/' || url.pathname === '/nev'){
+    res.writeHead(302,{Location:'/nev/'+url.search});
+    return res.end();
+  }
 
   if(url.pathname === '/api/nev-interaction')return require('./interaction-guesser.cjs').handle(req,res);
   if(url.pathname === '/api/nev-assistant')return require('./nev-llm.cjs').handle(req,res);
