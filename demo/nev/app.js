@@ -44,6 +44,7 @@ async function update(){
 function drawGraph(){
  document.getElementById('excentric-lens')?.replaceChildren();
  if(scene.force){drawTimeGraph();return;}
+ hideGreen();
  const pm=new Map(scene.patents.map(p=>[p.patent_id,p])),cm=new Map(scene.companies.map(c=>[c.company_id,c]));
  const linkedP=new Set(selection?.kind==='company'?view.edges.filter(e=>e.company_id===selection.id).map(e=>e.patent_id):selection?[selection.id]:[]);
  const linkedC=new Set(selection?.kind==='patent'?view.edges.filter(e=>e.patent_id===selection.id).map(e=>e.company_id):selection?[selection.id]:[]);
@@ -77,11 +78,14 @@ function drawTimeGraph(){
  if(selection?.kind==='company'){cs.add(selection.id);for(const r of view.relations||[]){if(r.source_company_id===selection.id||r.target_company_id===selection.id){cs.add(r.source_company_id);cs.add(r.target_company_id);}}for(const e of view.edges){if(cs.has(e.company_id))ps.add(e.patent_id);}}
 
  document.querySelector('.graph-panel .legend').innerHTML='<div class="timeline-legend-row"><span>大点：企业 · 小点：专利</span>'+macroLegend()+'<span class="region-swatch"><i style="background:#777"></i>未定位</span></div><details class="timeline-legend-details"><summary>编码说明</summary><p>颜色表示申请主体所在大区。灰色表示地址未定位。实线连接企业与申请专利；灰色虚线为母子关系，棕色点线为联营/合营，悬停查看方向。企业半径 = 5 + 4√直接关联专利数；母公司描边宽度 = 1 + 2.5√子公司数（全数据去重，不含联营合营）。</p></details>';
+ const green = drawGreen(pm,cm,ps,cs);
  let svg='<g class="time-axis"></g>';
- svg+=view.edges.map(e=>{const p=pm.get(e.patent_id),c=cm.get(e.company_id),on=ps.has(e.patent_id)&&cs.has(e.company_id);return `<line x1="${c.x}" y1="${c.y}" x2="${p.x}" y2="${p.y}" stroke="${on?regionColor(c):'#dbe5e8'}" opacity="${selection?(on?.8:.08):.16}" stroke-width="${selection&&on?2:1}"/>`;}).join('');
+ if(!green)svg+=view.edges.map(e=>{const p=pm.get(e.patent_id),c=cm.get(e.company_id),on=ps.has(e.patent_id)&&cs.has(e.company_id);return `<line x1="${c.x}" y1="${c.y}" x2="${p.x}" y2="${p.y}" stroke="${on?regionColor(c):'#dbe5e8'}" opacity="${selection?(on?.8:.08):.16}" stroke-width="${selection&&on?2:1}"/>`;}).join('');
  svg+='<g class="company-relations">'+(view.relations||[]).map(r=>{const a=cm.get(r.source_company_id),b=cm.get(r.target_company_id);if(!a||!b)return '';const on=!selection||(cs.has(a.company_id)&&cs.has(b.company_id));const label={subsidiary_of:'子公司 → 母公司',associate_of:'联营企业 → 上市公司',joint_venture_of:'合营企业 → 上市公司'}[r.relation]||r.relation;return `<path d="M${a.x},${a.y} L${b.x},${b.y}" fill="none" stroke="${r.relation==='subsidiary_of'?'#37474f':'#a36b30'}" stroke-dasharray="${r.relation==='subsidiary_of'?'6 3':'2 5'}" stroke-width="${selection&&on?3:1.4}" opacity="${on?(selection?.8:.25):.04}"><title>${esc(a.name)} → ${esc(b.name)}：${label}</title></path>`;}).join('')+'</g>';
+ if(!green){
  svg+=scene.patents.map(p=>`<g class="node" data-kind="patent" data-id="${p.patent_id}" opacity="${!selection||ps.has(p.patent_id)?1:.15}"><title>${esc(p.title)}\n申请日：${esc(p.application_date||'缺失')}</title><circle cx="${p.x}" cy="${p.y}" r="5" fill="${regionColor(cm.get(p.company_ids[0]))}" stroke="#fff" stroke-width="1"/></g>`).join('');
  svg+=scene.companies.map(c=>`<g class="node" data-kind="company" data-id="${c.company_id}" opacity="${!selection||cs.has(c.company_id)?1:.15}"><title>${esc(c.name)} · ${c.degree} 条专利 · 数据内 ${c.subsidiaryCount||0} 家子公司</title><circle cx="${c.x}" cy="${c.y}" r="${NEV.companyRadius(c)}" fill="${regionColor(c)}" stroke="${c.subsidiaryCount?'#263a45':'white'}" stroke-width="${NEV.companyStroke(c)}"/>${showCompanyNames?`<text x="${c.x}" y="${c.y-19}" text-anchor="middle" font-size="11" fill="#24685f">${esc(c.name.slice(0,5))}${c.name.length>5?'…':''}</text>`: ''}</g>`).join('');
+ }
  if(!scene.patents.length)svg+='<text x="900" y="400" text-anchor="middle" fill="#8192a5">没有匹配记录，请调整筛选条件</text>';
  $('graph').innerHTML=svg;
  $('graph').querySelectorAll('.node text').forEach(n=>n.remove());
@@ -126,6 +130,7 @@ function cameraUpdate(){
  const r=$('graph').getBoundingClientRect();camera.h=camera.w*r.height/Math.max(1,r.width);
  camera.x=Math.max(-200,Math.min(scene.width-100,camera.x));camera.y=Math.max(scene.minY-camera.h*.25,Math.min(scene.maxY-100,camera.y));
  updateTimeAxis();
+ if(spatialIndex && r.width && r.height)greenRenderer.move(camera,r.width,r.height);
  $('graph').setAttribute('viewBox',`${camera.x} ${camera.y} ${camera.w} ${camera.h}`);const box=$('minimap').querySelector('rect');if(box){box.setAttribute('x',camera.x*280/scene.width);box.setAttribute('y',(camera.y-scene.minY)*100/scene.height);box.setAttribute('width',camera.w*280/scene.width);box.setAttribute('height',camera.h*100/scene.height);}
 }
 function readable(){if(scene.force){const r=$('graph').getBoundingClientRect();camera.w=Math.min(scene.width,r.width*1.35);camera.h=camera.w*r.height/Math.max(1,r.width);const xs=scene.patents.map(p=>p.x).sort((a,b)=>a-b);const center=xs[Math.floor(xs.length/2)]||scene.width/2;camera.x=Math.max(0,Math.min(scene.width-camera.w,center-camera.w/2));camera.y=Math.max(0,scene.axisY-camera.h+scene.bandHalfHeight+70);cameraUpdate();return;}const r=$('graph').getBoundingClientRect();camera.w=r.width*1.7;camera.x=-20;camera.y=Math.max(0,1040-r.height*1.7);cameraUpdate();}
@@ -238,7 +243,7 @@ for(const [id,key] of [['industry-overview','stage'],['map','region']]){
  canvas.setAttribute('title','双击画布空白处取消当前视图选择');
 }
 $('graph').addEventListener('dblclick',e=>{
- if(e.target!==$('graph'))return;
+ if(e.target!==$('graph') || greenTarget(e))return;
  e.preventDefault();
  $('clear-selection').onclick();
 });
@@ -336,7 +341,17 @@ function renderLens(){
  lensOverlay.setAttribute('viewBox',`0 0 ${w} ${h}`);
  const matrix=$('graph').getScreenCTM();if(!matrix)return;
  const nodeScale=Math.hypot(matrix.a,matrix.b);
- const hits=[];const lensItems=new Map([...scene.companies.map(c=>['company:'+c.company_id,c]),...scene.patents.map(p=>['patent:'+p.patent_id,p])]);
+ const hits=[];
+ if(spatialIndex){
+  const center=new DOMPoint(mx+r.left,my+r.top).matrixTransform(matrix.inverse());
+  visitGreen(center.x,center.y,radius/nodeScale,node=>{
+   if(!lensIncludeDimmed && node.opacity<1)return;
+   const [x,y]=node.position;
+   hits.push({x:x*matrix.a+matrix.e-r.left,y:y*matrix.d+matrix.f-r.top,
+    highlightRadius:(node.radius+node.stroke/2+2)*nodeScale,name:node.name,color:node.color,id:node.id});
+  });
+ }else{
+ const lensItems=new Map([...scene.companies.map(c=>['company:'+c.company_id,c]),...scene.patents.map(p=>['patent:'+p.patent_id,p])]);
  $('graph').querySelectorAll('.node').forEach(el=>{
  if(!lensIncludeDimmed&&Number(el.getAttribute('opacity')??1)<1)return;
  const circle=el.querySelector('circle');if(!circle)return;
@@ -345,6 +360,7 @@ function renderLens(){
  const item=lensItems.get(el.dataset.kind+':'+el.dataset.id);
  hits.push({x,y,highlightRadius:(Number(circle.getAttribute('r'))+Number(circle.getAttribute('stroke-width')||1)/2+2)*nodeScale,name:item.name||item.title,color:circle.getAttribute('fill'),id:el.dataset.id});
  });
+ }
  let svg=`<circle cx="${mx}" cy="${my}" r="${radius}" fill="#218f8609" stroke="#218f86" stroke-width="1.5"/><text x="${Math.max(8,Math.min(w-140,mx-radius))}" y="${Math.max(15,my-radius-9)}" fill="#24685f" font-size="12">${hits.length} 个节点</text>`;
  const sides=[[],[]];hits.sort((a,b)=>a.y-b.y||a.id.localeCompare(b.id)).forEach(n=>sides[n.x<mx?0:1].push(n));
  // Near an edge, use the side with usable label space.

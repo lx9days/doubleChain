@@ -13,6 +13,18 @@ const {
 } = require('./patent-sequence-service.cjs');
 
 const files = {
+  '/nev/science-layout.js': 'nev/science-layout.js',
+  '/nev/bridge.json': '../data-derived/nev/science-v1/bridge.json',
+  '/nev/science-world.json': 'nev/science-world.json',
+  '/nev/science.html': 'nev/science.html',
+  '/nev/science.js': 'nev/science.js',
+  '/nev/science.css': 'nev/science.css',
+  '/nev/science.json': '../data-derived/nev/science-v1/science.json',
+  '/nev/green.bundle.js': 'nev/green.bundle.js',
+  '/nev/green-view.js': 'nev/green-view.js',
+  '/nev/graphs.html': 'nev/graphs.html',
+  '/nev/graphs.js': 'nev/graphs.js',
+  '/nev/graphs.css': 'nev/graphs.css',
   '/nev/interaction-recorder.js': 'nev/interaction-recorder.js',
   '/nev/interaction-ui.js': 'nev/interaction-ui.js',
   '/nev/analysis.js': 'nev/analysis.js',
@@ -120,7 +132,11 @@ http.createServer((req, res) => {
     ? 'text/html; charset=utf-8'
     : ext === '.css' ? 'text/css; charset=utf-8' : ext === '.json' ? 'application/json; charset=utf-8' : 'text/javascript; charset=utf-8';
   res.setHeader('Content-Type', contentType);
-  fs.createReadStream(path.join(__dirname, file)).pipe(res);
+  fs.createReadStream(path.join(__dirname, file)).on('error', error => {
+    if (res.headersSent) return res.destroy();
+    res.writeHead(error.code === 'ENOENT' ? 404 : 500);
+    res.end('File unavailable');
+  }).pipe(res);
 }).listen(Number(process.env.PORT || 8766), '127.0.0.1', () => {
   console.log(`Demo ready: http://127.0.0.1:${process.env.PORT || 8766}/nev/`);
 });

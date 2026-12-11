@@ -30,3 +30,6 @@ _site/
 !/data-derived/nev/demo-listed-3000-v1/
 /data-derived/nev/demo-listed-3000-v1/*
 !/data-derived/nev/demo-listed-3000-v1/demo-data.json
+!/demo/nev/green-entry.mjs
+!/demo/nev/green.bundle.js.LICENSE.txt
+!/demo/nev/science-world.json

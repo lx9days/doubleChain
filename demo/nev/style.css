@@ -30,3 +30,4 @@ main{padding:8px 16px}.active{min-height:18px;font-size:10px;line-height:18px}.p
 #map{touch-action:none;cursor:grab;overflow:hidden}#map:active{cursor:grabbing}.map-tools{display:inline-flex;gap:4px}#industry-overview text{font-family:inherit}
 
 #industry-overview{min-height:220px!important}
+#green-host{position:absolute!important;inset:0;pointer-events:none}#graph{position:relative;display:block}
