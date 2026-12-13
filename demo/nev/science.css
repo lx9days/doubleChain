@@ -16,6 +16,18 @@
 header:has(#stats){height:auto;min-height:46px}
 main>p{font-size:12px;color:#627689}
 #map{display:block}
+.science-tools,.history-tools,.science-tools label{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.science-tools label{flex-direction:row;flex-wrap:nowrap}
+.science-tools{margin:0 0 6px;gap:8px 20px;font-size:12px;color:#466574}
+.science-tools .primary-modes{margin:0}
+.science-tools button,.science-tools select{font-size:12px;padding:5px 10px}
+.history-tools{margin-left:auto}
+.company-toggle{cursor:pointer;color:#145caa}
+.company-toggle input{accent-color:#1465c0}
+.company-toggle::after{content:"";width:22px;border-top:2px solid #1465c0}
+#detail .company-source{margin:4px 0 10px;font-size:12px;color:#49657b;overflow-wrap:anywhere}
+#detail .company-source summary{cursor:pointer}
+.history-tools button:disabled{opacity:.45;cursor:default}
 @media(max-width:800px){header a{display:inline}.compact-stats{font-size:10px}header{height:auto;flex-wrap:wrap;padding:6px;gap:6px}}
 #excentric-lens text{font-size:12px;fill:#173c4b}.graph-help{pointer-events:none}#minimap{max-width:24%}
 #graph-wrap #minimap.overview{top:auto;bottom:12px;left:12px;right:auto}#overlay text{paint-order:stroke;stroke:white;stroke-width:3px}

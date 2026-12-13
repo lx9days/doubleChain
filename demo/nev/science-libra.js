@@ -73,7 +73,7 @@ export function mount(api) {
   const nav={timeline:navigation(d3,overlay,api.zoom),map:navigation(d3,mapSvg,api.mapZoom)};
   const actions={
     selectNode(event,hit) {
-      if (!nav.timeline.suppressClick(event)) api.select(hit);
+      if (!nav.timeline.suppressClick(event)) api.select(hit,event.ctrlKey);
     },
     inspectNode(event) {
       if (event.type==='pointerleave' || event.buttons) { api.clearHover(); return; }

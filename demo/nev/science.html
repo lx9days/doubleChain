@@ -16,7 +16,14 @@
     <button type="reset">重置</button>
   </form></details>
 <div class="active" id="active"></div>
+<div class="science-tools">
 <nav class="primary-modes" aria-label="主视图选择"></nav>
+<label>数据集 <select id="dataset"><option value="demo">演示</option><option value="full">全量</option></select></label>
+<label class="company-toggle" title="按上市公司专利明细中的子公司标注连线，点击企业查看关系与来源"><input type="checkbox" id="subsidiaries" checked>母子公司关系 <span id="company-count"></span></label>
+<div class="history-tools">
+<button id="undo" title="撤销 (Ctrl+Z)" disabled>↶ 撤销</button>
+<button id="redo" title="重做 (Ctrl+Y / Ctrl+Shift+Z)" disabled>↷ 重做</button>
+</div></div>
 <div class="view-layout">
 <div class="main-slot">
 <section class="panel graph-panel primary-view" data-view="时间线">
@@ -28,27 +35,30 @@
 <label class="timeline-lens-control view-link-mode"><input id="lens" type="checkbox" checked>名称透镜 <input id="radius" aria-label="透镜半径" type="range" min="20" max="100" value="55"></label></div>
 <div class="graph-caption">专利与论文受申请日和发表日吸引，位置可因受力微调 · 企业向上、机构向下，连线向内牵引</div>
 <div id="graph-wrap"><div id="surface"></div>
-<svg id="overlay" aria-label="企业申请、论文署名与高校联合申请候选关系图"><g></g></svg>
+<svg id="overlay" aria-label="企业申请、母子公司、论文署名与高校联合申请候选关系图"><g></g></svg>
 <svg id="excentric-lens"></svg><div id="tip" hidden></div>
 
 <svg id="minimap" viewBox="0 0 280 100" aria-label="鹰眼导航"></svg></div>
-<div class="legend"><span><i style="background:#128576"></i>企业</span><span><i style="background:#cf7c20"></i>专利</span><span><i style="background:#466cbd"></i>论文</span><span><i style="background:#834fa2"></i>机构</span><span style="color:#b52950" id="cross-count"></span><span>拖动画布 · 滚轮缩放 · 点击节点查看证据 · 双击空白取消选择</span></div>
+<div class="legend"><span><i style="background:#128576"></i>企业</span><span><i style="background:#cf7c20"></i>专利</span><span><i style="background:#466cbd"></i>论文</span><span><i style="background:#834fa2"></i>机构</span><span style="color:#b52950" id="cross-count"></span><span>拖动画布 · 滚轮缩放 · Ctrl + 左键多选 · Ctrl + 右键只看共同关联 · 点击空白取消</span><strong id="common-count" role="status"></strong></div>
 </section></div>
 <div class="side-slot">
 <section class="panel secondary-view" data-view="产业链">
 <div class="heading"><h2><b>01</b> 产业链 · 企业、专利、论文与机构</h2><button id="overview-reset">清除环节筛选</button><label class="view-link-mode"><input type="checkbox" id="retain-stage" checked>保留未选中数据</label></div>
 <svg id="industry-overview"></svg><p class="map-note">各环节内对四类对象分别去重，机构按论文署名统计，跨环节可重复。Ctrl 点击多选。</p></section>
 <section class="panel map-panel secondary-view" data-view="地域地图">
-<div class="heading"><h2><b>03</b> 企业与机构地域</h2><select id="map-mode" aria-label="地图着色"><option value="">企业与机构合计</option><option value="company">企业</option><option value="institution">机构</option></select><button id="clear-region">清除地域</button><label class="view-link-mode"><input type="checkbox" id="retain-region" checked>保留未选中数据</label><button id="map-fit">地图复位</button></div>
-<svg id="map" viewBox="0 0 960 460" aria-label="企业和署名机构国家及地区分布"><g></g></svg>
-<div id="regions"></div><p class="map-note">专利申请人地区与 OpenAlex 机构国家或地区 · 分类型去重，颜色越深数量越多。点击地域查看相关专利与论文，Ctrl 点击多选。</p></section>
+<div class="heading"><h2><b>03</b> 中国省级分布</h2><select id="map-mode" aria-label="地图着色"><option value="">企业与机构合计</option><option value="company">企业</option><option value="institution">机构</option></select><button id="clear-region">清除地域</button><label class="view-link-mode"><input type="checkbox" id="retain-region" checked>保留未选中数据</label><button id="map-fit">地图复位</button></div>
+<svg id="map" viewBox="0 0 594 460" aria-label="中国企业和署名机构省级分布"><g></g></svg>
+<div id="regions"></div><p class="map-note">企业按同名申请人地址中的省级名称定位，机构按 OpenAlex 署名地址中的省市或港澳台代码定位。地址冲突的对象归入未定位，未定位及国外对象单列，不参与着色。分类型去重，蓝色越深数量越多。Ctrl 点击多选。</p></section>
 </div></div>
 <section class="panel detail shared-evidence"><div class="heading"><h2 id="heading">机构索引</h2><button id="back" hidden>取消选择</button></div><div id="detail"></div></section>
 <p>企业和机构以关联日期中位数为初始位置，随后受边、背景拉力和排斥力影响。大小表示申请专利数或署名论文数。准确日期见详情。粉色连线表示机构级候选关系。</p>
   <details class="auxiliary-panel"><summary>数据来源与匹配口径 · 专利与论文 2002–2026</summary>
+    <p>蓝色连线表示基础 3,000 件专利明细中标注的上市公司与子公司关系，按企业名称对去重，仅显示当前范围内有来源记录的关系。该标注无法确认直接持股或生效日期。仅由关系引入的企业以来源记录的专利日期定位，不计入申请人、环节及地域统计。关闭“母子公司关系”可查看原图。</p>
+    <p>演示子集分别抽取约三分之一的专利和论文，保留全部高校联合申请候选红边，因此演示中的红边占比高于全量。以下为全量数据口径。</p>
     <p>论文按英文标题检索，至少一家署名机构来自中国，保留境外合作者。2015–2025 年保留原样本（每环节最多取前 900 条）。2002–2014 年及 2026 年每年从候选中最多补 10 篇，2002–2003 年扩充了电动汽车、混合动力汽车等检索词。按 DOI 去重，缺失时使用 OpenAlex ID。环节可重叠，仅表示检索命中。各年抽样量不同，不能据此推断总体产出、增长或区域强弱。</p>
+    <p><a id='switch-classification'>专利分类</a>（切换将重新加载页面）。新版按专利标题、摘要及 IPC 主分类号综合判定。证据不足、得分并列及疑似非汽车应用的专利保留在待分类组。</p>
     <p>专利按申请号去重，保留原 3000 件和 261 件高校候选，新增 159 件多企业共同申请专利。企业按名称去重。高校候选中有 2 件未匹配到企业，保留申请人原文。</p>
-    <p>新增样本优先覆盖不同企业组合。同一申请号下的申请人名单、标题和日期须一致，名单中每个名称均须与该申请号的企业名称逐项精确匹配。详情列出申请人原文及各企业的来源记录。共同申请不代表独立企业间合作。专利环节沿用来源分类，地图按来源地区汇总，跨链高校也计入机构。</p>
+    <p>新增样本优先覆盖不同企业组合。同一申请号下的申请人名单、标题和日期须一致，名单中每个名称均须与该申请号的企业名称逐项精确匹配。详情列出申请人原文及各企业的来源记录。共同申请不代表独立企业间合作。地图按省级地区汇总，地址时间未知，不能据此确定研发地点，跨链高校也计入机构。</p>
     <p>候选专利来自上市公司联合申请样本，按申请号去重。23 组高校中英文名分别精确匹配独立申请人和唯一中国机构，排除名单多版本记录。机构匹配仅供核查，无法据此认定某篇论文产生了某件专利。</p>
   </details>
 </main>
@@ -56,5 +66,8 @@
 <script src="model.js"></script>
 <script src="industry.js"></script>
 <script src="green.bundle.js"></script>
+<script src="science-sample.js"></script>
+<script src="science-companies.js"></script>
+<script src="science-history.js"></script>
 <script src="science.js"></script>
 </html>

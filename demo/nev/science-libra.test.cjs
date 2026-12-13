@@ -38,7 +38,7 @@ test('Libra+ compiles the chart rules and dispatches to the live Green picker',a
   mount({
     d3,overlay:d3.select(chart),mapSvg:d3.select(map),mini:d3.select(mini),industry,
     zoom,mapZoom:zoom,pick:e=>e.clientX===100 ? node : null,
-    select:hit=>calls.push(hit),clearHover:()=>calls.push('clear'),
+    select:(hit,multi)=>calls.push(multi ? [hit,multi] : hit),clearHover:()=>calls.push('clear'),
     lensEnabled:()=>lens,showLens:()=>calls.push('lens'),hoverNode:(_,hit)=>calls.push('hover '+hit),
     navigateMini:()=>calls.push('mini'),region:(id,multi)=>calls.push([id,multi]),
     stage:(id,multi)=>calls.push([id,multi])
@@ -50,10 +50,10 @@ test('Libra+ compiles the chart rules and dispatches to the live Green picker',a
   await chart.send('pointermove');
   await chart.send('click');
   node='B';
-  await chart.send('click');
+  await chart.send('click',{ctrlKey:true});
   await chart.send('click',{clientX:10});
   await mini.send('click');
-  assert.deepEqual(calls.splice(0),['lens','clear','hover A','A','B',null,'mini']);
+  assert.deepEqual(calls.splice(0),['lens','clear','hover A','A',['B',true],null,'mini']);
   industry.closest=()=>industry;
   d3.select(industry).datum({row:{id:'stage'}});
   await industry.send('click',{ctrlKey:true});

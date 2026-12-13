@@ -7,7 +7,7 @@ for(const name of ['green.bundle.js','green.bundle.js.LICENSE.txt','green-view.j
  if(name==='app.js')content=content.replaceAll("fetch('/nev/","fetch('./");
  fs.writeFileSync(path.join(target,name==='index.html'?'patents.html':name),content);
 }
-for(const name of ['science.html','science.js','science.css','science-layout.js','science-world.json','science-libra.js','libra.bundle.js']){
+for(const name of ['science.html','science.js','science.css','science-layout.js','science-provinces.json','science-stages.json','science-history.js','science-sample.js','science-companies.js','science-libra.js','libra.bundle.js']){
  fs.copyFileSync(path.join('demo/nev',name),path.join(target,name));
 }
 for(const alias of ['index.html','science-libra.html']){

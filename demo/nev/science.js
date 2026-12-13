@@ -1,7 +1,7 @@
 'use strict';
 
 const byId = id => document.getElementById(id);
-const useLibra = !location.pathname.endsWith('/science.html');
+const useLibra = new URLSearchParams(location.search).get('interaction') !== 'classic';
 const plot = byId('graph-wrap');
 const overlay = d3.select('#overlay');
 const detail = byId('detail');
@@ -10,11 +10,15 @@ const time = d3.scaleUtc();
 const colors = {company:[18,133,118],patent:[207,124,32],paper:[70,108,189],institution:[131,79,162]};
 const names = {company:'企业',patent:'专利',paper:'论文',institution:'机构'};
 let records, renderer, nodes, edges, index, selected;
-let graphTotal;
+let graphTotal, allRecords, demoRecords;
+let companyPairs, family;
+const showCompanies = () => byId('subsidiaries').checked;
+const selectedNodes = new Set();
+let commonOnly = false;
 const graphSize = (n,e) => n.toLocaleString('zh-CN')+' 个节点 · '+e.toLocaleString('zh-CN')+' 条边';
 let width, height, transform = d3.zoomIdentity;
 
-function prepare(data,sample,bridge,extra) {
+function prepare(data,sample,bridge,extra,assignments) {
   const institutions = new Map(data.institutions.map(row => [row.id, {
     id:row.id, name:row.display_name, country:row.country_code, type:row.type,
     kind:'institution', candidates:new Set()
@@ -32,9 +36,12 @@ function prepare(data,sample,bridge,extra) {
   }));
   const companies = new Map();
   const byCompany = new Map(sample.companies.map(c=>[c.company_id,c]));
-  function enterprise(name,number) {
+  function companyNode(name) {
     if (!companies.has(name)) companies.set(name,{kind:'company',name,id:'company:'+name});
-    const item = companies.get(name);
+    return companies.get(name);
+  }
+  function enterprise(name,number) {
+    const item = companyNode(name);
     const regions = bridge[number].regions;
     if (regions.length && regions.every(r=>r.split(',').every(v=>v.trim()==='中国'))) item.country='CN';
     return item;
@@ -79,6 +86,15 @@ function prepare(data,sample,bridge,extra) {
     patents.set(row.id,{...row,kind:'patent',authors:[...evidence.keys()],evidence,bridges:[],
       stages:row.stages.map(key=>stageNames.get(key)||'待分类')});
   }
+  if (assignments) {
+    for (const [number,patent] of patents) {
+      const code = assignments[number];
+      if (code !== 'outside' && !stageNames.has(code)) throw Error('缺少环节分类 '+number);
+      patent.stages = [stageNames.get(code) || '待分类'];
+      if (code === 'outside') patent.scopeNote = '疑似非汽车应用，待复核';
+    }
+  }
+  companyPairs = ScienceCompanies.prepare(sample,patents,companyNode);
   records = [...papers,...patents.values()];
   for (const row of records) {
     row.timestamp = Date.parse(row.date);
@@ -87,9 +103,31 @@ function prepare(data,sample,bridge,extra) {
     row.search = [row.name,row.doi,row.id,row.applicants,...row.participants.flatMap(i=>[i.name,i.alias,i.id])].join(' ').toLowerCase();
   }
   records.sort((a,b)=>a.timestamp-b.timestamp);
-  const participants = records.flatMap(work=>work.participants);
-  graphTotal = graphSize(records.length+new Set(participants).size,participants.length);
-  for (const year of new Set(records.map(p=>p.date.slice(0,4)))) byId('year').add(new Option(year,year));
+  allRecords = records;
+  demoRecords = ScienceSample.select(allRecords);
+  chooseDataset();
+}
+
+function updateTotals() {
+  for (const option of byId('dataset').options) {
+    const rows = option.value==='full' ? allRecords : demoRecords;
+    const participants = rows.flatMap(work=>work.participants);
+    const {links,byCompany} = ScienceCompanies.scope(showCompanies() ? companyPairs : [],rows);
+    const count = rows.length+new Set([...participants,...byCompany.keys()]).size;
+    option.textContent = (option.value==='full' ? '全量' : '演示')+' · '+count.toLocaleString('zh-CN')+' 节点';
+    if (option.selected) graphTotal = graphSize(count,participants.length+links.length);
+  }
+}
+
+function chooseDataset() {
+  records = byId('dataset').value==='full' ? allRecords : demoRecords;
+  const years = byId('year');
+  const year = years.value;
+  years.options.length = 1;
+  updateTotals();
+  for (const year of new Set(records.map(p=>p.date.slice(0,4)))) years.add(new Option(year,year));
+  years.value = year;
+  if (years.selectedIndex<0) years.selectedIndex=0;
 }
 
 let runningLayout;
@@ -112,10 +150,10 @@ function solveLayout(keep) {
   // Allow dense samples enough collision space, then fit to the shared time scale.
   const worldWidth = Math.max(width,600,Math.sqrt(nodes.length)*20);
   const worldHeight = Math.max(height,320,Math.sqrt(nodes.length)*5.6);
-  const key = JSON.stringify([engine,width,height,time.domain(),nodes.map(n=>n.id)]);
+  const key = JSON.stringify([engine,width,height,time.domain(),showCompanies(),nodes.map(n=>n.id)]);
   const same = key === lastLayoutKey;
   if (same) {
-    select(nodes.includes(keep) ? keep : null);
+    refreshSelection(keep);
     return;
   }
   runningLayout?.terminate();
@@ -134,16 +172,18 @@ function solveLayout(keep) {
     initial[i*2] = anchor;
     initial[i*2+1] = y;
     return {x:anchor,y,anchor,side,work,radius:node.baseRadius,
-      degree:Math.max(1,work ? node.participants.length : node.works.length)};
+      degree:Math.max(1,work ? node.participants.length : node.works.length+(family.byCompany.get(node)?.length || 0))};
   });
   applyPositions(initial,worldWidth,worldHeight);
-  select(nodes.includes(keep) ? keep : null);
+  refreshSelection(keep);
   overlay.call(zoom.transform,d3.zoomIdentity);
   if (!nodes.length) {
     layoutStatus.textContent = '无匹配数据';
     return;
   }
-  const links = edges.map(e=>({source:ids.get(e.work),target:ids.get(e.actor),cross:e.cross}));
+  const links = edges.map(e=>({
+    source:ids.get(e.work ?? e.child),target:ids.get(e.actor ?? e.parent),cross:!!e.cross
+  }));
   layoutStatus.textContent = '布局计算中…';
   const worker = new Worker('science-layout.js');
   runningLayout = worker;
@@ -167,7 +207,34 @@ function solveLayout(keep) {
 
 const stages = new Set();
 const regions = new Set();
-const regionNames = new Intl.DisplayNames(['zh-CN'],{type:'region'});
+// Keep country-level evidence separate from mapped province-level counts.
+const provinceNames = new Set();
+function locateParticipants(china,sample,works,institutionProvinces) {
+  for (const {properties} of china.features) {
+    if (properties.name) provinceNames.add(properties.name);
+  }
+  const addresses = new Map();
+  for (const company of sample.companies) {
+    if (!addresses.has(company.name)) addresses.set(company.name,new Set());
+    const provinces = addresses.get(company.name);
+    for (const raw of [company.address,...(company.address_variants || [])]) {
+      if (!raw) continue;
+      const address = raw.replace(/^\s*(?:\d{6}\s*)?/,'');
+      provinces.add([...provinceNames].find(name=>address.startsWith(name)));
+    }
+  }
+  const codes = new Map([['HK','香港特别行政区'],['MO','澳门特别行政区'],['TW','台湾省'],['CN','中国（省份未知）']]);
+  for (const item of new Set(works.flatMap(row=>row.participants))) {
+    if (item.kind==='company') {
+      const provinces = addresses.get(item.name);
+      item.region = (provinces?.size===1 && [...provinces][0]) || '企业地址未定位';
+    } else if (item.country==='CN' && provinceNames.has(institutionProvinces[item.id])) {
+      item.region = institutionProvinces[item.id];
+    } else {
+      item.region = codes.get(item.country) || (item.country ? '国外机构' : '机构地区未知');
+    }
+  }
+}
 const mapSvg = d3.select('#map');
 const mapLayer = mapSvg.select('g');
 const lens = d3.select('#excentric-lens');
@@ -183,10 +250,11 @@ function toggle(group,key,multi) {
   layout();
 }
 
-function setupViews(world) {
+let promote;
+function setupViews(china) {
   const panels = [...document.querySelectorAll('[data-view]')];
   const menu = document.querySelector('.primary-modes');
-  function promote(mode) {
+  promote = mode => {
     primary = mode;
     for (const panel of panels) {
       const active = panel.dataset.view === mode;
@@ -203,7 +271,7 @@ function setupViews(world) {
       button.setAttribute('aria-pressed',active);
     }
     layout(selected);
-  }
+  };
   for (const panel of panels) {
     const button = textElement('button','设为主视图',panel.querySelector('.heading'));
     button.className = 'promote-view';
@@ -214,15 +282,10 @@ function setupViews(world) {
     button.value = mode;
     button.onclick = () => promote(mode);
   }
-  const projection = d3.geoNaturalEarth1().fitExtent([[6,6],[954,454]],world);
-  const path = d3.geoPath(projection);
-  mapLayer.selectAll('path').data(world.features).join('path')
-    .attr('d',path).attr('stroke','white').attr('stroke-width',0.7)
+  const projection = d3.geoIdentity().reflectY(true).fitExtent([[6,6],[588,454]],china);
+  mapLayer.selectAll('path').data(china.features).join('path')
+    .attr('d',d3.geoPath(projection)).attr('stroke','white').attr('stroke-width',0.7)
     .attr('vector-effect','non-scaling-stroke');
-  // Small regions omitted by the low-resolution basemap.
-  const markers = [['HK',114.17,22.32],['MO',113.55,22.2],['SG',103.82,1.35]];
-  mapLayer.selectAll('circle').data(markers.map(([code,x,y])=>({properties:{code},xy:projection([x,y])})))
-    .join('circle').attr('cx',d=>d.xy[0]).attr('cy',d=>d.xy[1]).attr('r',1.4).attr('stroke','white');
   enableNavigation(mapSvg,mapZoom);
   byId('map-fit').onclick = () => mapSvg.call(mapZoom.transform,d3.zoomIdentity);
   byId('clear-region').onclick = () => toggle(regions,'');
@@ -246,17 +309,17 @@ function companions(base,stageMatch,regionMatch) {
   const series = Object.keys(colors).map(key=>({key,name:names[key],color:'rgb('+colors[key].join(',')+')'}));
   drawStageBars(rows,series,[...stages].join('|'),(id,multi)=>toggle(stages,id,multi),useLibra);
   const active = new Set(base.filter(stageMatch).flatMap(p=>p.participants));
-  const groups = d3.group(active,i=>i.country);
+  const groups = d3.group(active,i=>i.region);
   const mode = byId('map-mode').value;
-  const counts = d3.rollup([...active].filter(i=>!mode || i.kind===mode),group=>group.length,i=>i.country);
-  const scale = d3.scaleSequentialSqrt(d3.interpolateBlues).domain([0,d3.max(counts.values())||1]);
+  const counts = d3.rollup([...active].filter(i=>!mode || i.kind===mode),group=>group.length,i=>i.region);
+  const scale = d3.scaleSequentialSqrt(d3.interpolateBlues).domain([0,d3.max(provinceNames,name=>counts.get(name))||1]);
   const label = code => {
     const group = groups.get(code)||[];
     const companies = group.filter(i=>i.kind==='company').length;
-    return regionNames.of(code)+' · 企业 '+companies+' / 机构 '+(group.length-companies);
+    return code+' · 企业 '+companies+' / 机构 '+(group.length-companies);
   };
-  mapLayer.selectAll('path,circle').each(function(feature) {
-    const code = feature.properties.code;
+  mapLayer.selectAll('path').each(function(feature) {
+    const code = feature.properties.name;
     const shape = d3.select(this);
     shape.attr('fill',regions.has(code) ? '#d88a31' : counts.has(code) ? scale(counts.get(code)) : '#e5edf1')
       .style('cursor',counts.has(code) ? 'pointer' : null)
@@ -264,7 +327,8 @@ function companions(base,stageMatch,regionMatch) {
       .on('click',!useLibra && counts.has(code) ? event=>toggle(regions,code,event.ctrlKey) : null);
     shape.selectAll('title').data(code ? [code] : []).join('title').text(label);
   });
-  const codes = [...new Set([...regions,...counts.keys()])].sort((a,b)=>(counts.get(b)||0)-(counts.get(a)||0));
+  const codes = [...new Set([...regions,...counts.keys()])].sort((a,b)=>
+    Number(provinceNames.has(b))-Number(provinceNames.has(a)) || (counts.get(b)||0)-(counts.get(a)||0));
   d3.select('#regions').selectAll('button').data(codes,code=>code).join('button')
     .attr('aria-pressed',code=>regions.has(code)).text(label)
     .on('click',(event,code)=>toggle(regions,code,event.ctrlKey));
@@ -323,19 +387,30 @@ function layout(keep = null) {
 
   const linked = byId('linked').checked;
   const scope = byId('scope').value;
-  const base = records.filter(p => p.search.includes(query) && p.date.startsWith(year)
+  const includeCompanies = showCompanies();
+  const base = records.filter(p => (p.search.includes(query) || (includeCompanies && p.companySearch?.includes(query))) && p.date.startsWith(year)
     && (!scope || scope===p.kind) && (!linked || p.linked));
   const stageMatch = p => !stages.size || p.stages.some(s=>stages.has(s));
-  const regionMatch = p => !regions.size || p.participants.some(i=>regions.has(i.country));
+  const regionMatch = p => !regions.size || p.participants.some(i=>regions.has(i.region));
   const visible = base.filter(p=>(byId('retain-stage').checked || stageMatch(p))
     && (byId('retain-region').checked || regionMatch(p)));
   matched = visible.filter(p=>stageMatch(p) && regionMatch(p));
   highlighted = new Set([...matched,...matched.flatMap(p=>p.participants)]);
   companions(base,stageMatch,regionMatch);
   const matchCount = matched.filter(p=>p.kind==='patent').length;
-  byId('active').textContent = [...stages,...[...regions].map(code=>regionNames.of(code)),
+  byId('active').textContent = [...stages,...regions,
     '匹配 '+matchCount+' 件专利、'+(matched.length-matchCount)+' 篇论文'].join(' · ')+'　点击柱子或地域联动，Ctrl 多选';
   const active = new Set(visible.flatMap(p=>p.participants));
+  family = ScienceCompanies.scope(includeCompanies ? companyPairs : [],visible);
+  for (const link of family.links) {
+    active.add(link.child);
+    active.add(link.parent);
+    link.highlight = link.evidence.some(e=>highlighted.has(e.patent));
+    if (link.highlight) {
+      highlighted.add(link.child);
+      highlighted.add(link.parent);
+    }
+  }
   for (const i of active) i.works = [];
   edges = [];
   for (const work of visible) {
@@ -346,9 +421,12 @@ function layout(keep = null) {
       edges.push({work,actor,cross:work.bridges.includes(actor)});
     }
   }
+  edges.push(...family.links);
   for (const actor of active) {
     const direct = actor.works.filter(w=>!w.bridges.includes(actor));
-    actor.timestamp = d3.median(direct.length ? direct : actor.works,w=>w.timestamp);
+    const anchors = direct.length ? direct : actor.works.length ? actor.works :
+      [...new Set(family.byCompany.get(actor).flatMap(link=>link.evidence.map(e=>e.patent)))];
+    actor.timestamp = d3.median(anchors,w=>w.timestamp);
     actor.baseRadius = (active.size > 1700 ? 1.65 : 2.4) + Math.sqrt(direct.length)*0.49;
     actor.color = colors[actor.kind];
   }
@@ -363,36 +441,73 @@ function layout(keep = null) {
   nodes = [...visible,...actors];
 
   const current = visible.length===records.length ? '' : '　当前图 '+graphSize(nodes.length,edges.length);
+  byId('company-count').textContent = includeCompanies ? family.links.length+' 条' : '';
   byId('stats').textContent = '全图 '+graphTotal+current+'\n'+companies.length+' 家企业 · '+patents.length+' 件专利 · '+papers.length+' 篇论文 · '+institutions.length+' 家机构';
   byId('cross-count').textContent = edges.filter(e=>e.cross).length+' 条高校联合申请候选';
   solveLayout(keep);
 }
 
-function draw() {
-  const related = new Set([selected]);
-  const lines = edges.map(({work,actor,cross}) => {
-    const hit = selected === work || selected === actor;
+// A selected work can lead to a second actor. Once both actors are
+// selected, use their full shared portfolio, not just that first work.
+function commonLinks(selection) {
+  const actors = selection.filter(n=>n.works);
+  const works = selection.filter(n=>n.participants);
+  if (actors.length >= 2) {
+    const shared = actors[0].works.filter(w=>actors.every(a=>w.participants.includes(a)));
+    return {actors:new Set(actors), works:new Set(shared), count:shared.length, unit:'项共同成果'};
+  }
+  if (actors.length === 1) {
+    const linked = works.filter(w=>w.participants.includes(actors[0]));
+    return {actors:new Set(linked.flatMap(w=>w.participants)), works:new Set(linked),
+      count:linked.length, unit:'项关联成果'};
+  }
+  const shared = works[0].participants.filter(a=>works.every(w=>w.participants.includes(a)));
+  return {actors:new Set(shared), works:new Set(works), count:shared.length, unit:'个共同参与方'};
+}
+
+function draw(common = commonOnly && selectedNodes.size>1 ? commonLinks([...selectedNodes]) : null) {
+  const related = new Set(selectedNodes);
+  const lines = edges.map(edge => {
+    if (edge.child) {
+      // Corporate links never count as shared patent applications.
+      const {child,parent,highlight} = edge;
+      const hit = !common && (selectedNodes.has(child) || selectedNodes.has(parent));
+      if (hit) {
+        related.add(child);
+        related.add(parent);
+      }
+      const opacity = common ? 0 : hit ? 245 : selected || !highlight ? 3 : 112;
+      return {source:child.position,target:parent.position,
+        color:[20,101,192,opacity],width:hit ? 2 : 1.15};
+    }
+    const {work,actor,cross} = edge;
+    const hit = common ? common.works.has(work) && common.actors.has(actor)
+      : selectedNodes.has(work) || selectedNodes.has(actor);
     if (hit) {
       related.add(work);
       related.add(actor);
     }
     const muted = selected || !highlighted.has(work);
     const color = cross ? [205,63,96] : colors[actor.kind];
-    const opacity = hit ? 210 : muted ? 2 : cross ? 66 : 18;
+    const opacity = hit ? 210 : common ? 0 : muted ? 2 : cross ? 66 : 18;
     return {source:actor.position,target:work.position,
       color:[...color,opacity],width:hit ? 1.6 : cross ? 1.1 : 0.75};
   });
   for (const n of nodes) n.dim = selected ? !related.has(n) : !highlighted.has(n);
   const points = nodes.map(n => ({
-    position:n.position, radius:n.radius, stroke:n === selected ? 2 : 0.45,
-    border:n === selected ? [16,43,61,255] : [255,255,255,140],
+    position:n.position, radius:n.radius, stroke:selectedNodes.has(n) ? 2 : 0.45,
+    border:selectedNodes.has(n) ? [16,43,61,255] : [255,255,255,140],
     fill:[...n.color,n.dim ? 32 : 255]
   }));
-  if (selected) {
-    const [focus] = points.splice(nodes.indexOf(selected),1);
-    points.push(focus);
-  }
-  renderer.draw(points,lines);
+  // Paint selected nodes last so dense neighbours cannot cover their outlines.
+  if (!selected) return renderer.draw(points,lines);
+  const top = [];
+  const rest = points.filter((point,i)=>{
+    if (!selectedNodes.has(nodes[i])) return true;
+    top.push(point);
+    return false;
+  });
+  renderer.draw(rest.concat(top),lines);
 }
 
 function textElement(tag, value, parent=detail) {
@@ -408,9 +523,10 @@ function list(items) {
     for (const item of items.slice(offset,offset+40)) {
       const button = textElement('button',item.alias || item.name);
       const caption = names[item.kind]+' · '+(item.date ? item.date :
-        [item.alias && item.name,item.country,item.works.length+' 条当前关联'].filter(Boolean).join(' · '));
+        [item.alias && item.name,item.country,item.works.length+' 项成果',
+          family.byCompany.has(item) && family.byCompany.get(item).length+' 条母子公司关系'].filter(Boolean).join(' · '));
       textElement('small',caption,button);
-      button.onclick = () => select(item);
+      button.onclick = event => select(item,event.ctrlKey);
     }
     offset += 40;
     if (offset < items.length) {
@@ -421,6 +537,29 @@ function list(items) {
   more();
 }
 
+function showCompanyLinks(item) {
+  const links = family.byCompany.get(item);
+  if (!links) return;
+  if (!item.works.length) textElement('p','当前仅有企业关系记录，未关联申请专利。');
+  for (const [side,title] of [['parent','关联上市公司'],['child','子公司']]) {
+    const rows = links.filter(link=>link[side]!==item);
+    if (!rows.length) continue;
+    textElement('h4',title+' · '+rows.length);
+    for (const link of rows) {
+      list([link[side]]);
+      const info = textElement('details','');
+      info.className = 'company-source';
+      textElement('summary',[link.stock,'来源记录 '+link.evidence.length+' 条'].filter(Boolean).join(' · '),info);
+      for (const {patent,source} of link.evidence) {
+        const button = textElement('button',patent.id,info);
+        textElement('small',source,button);
+        button.onclick = event => select(patent,event.ctrlKey);
+      }
+    }
+  }
+  textElement('small','按专利明细中的子公司标注，未核实直接持股或有效期。');
+}
+
 function source(label,url) {
   if (!url || !/^https:\/\/(openalex\.org|doi\.org)\//i.test(url)) return;
   const link = textElement('a',label);
@@ -429,20 +568,50 @@ function source(label,url) {
   link.rel = 'noopener noreferrer';
 }
 
-function select(item) {
-  selected = item;
-  const contributors = item ? (item.participants || [item]) : [];
-  const countries = new Set(contributors.map(i=>i.country));
-  const topics = new Set(item ? (item.stages || item.works.flatMap(p=>p.stages)) : []);
-  mapLayer.selectAll('path,circle').attr('stroke',d=>countries.has(d.properties.code) ? '#d56d12' : 'white')
-    .attr('stroke-width',d=>countries.has(d.properties.code) ? 2 : 0.7);
+function select(item,multi=false,shared=false) {
+  if (!multi) selectedNodes.clear();
+  if (item) {
+    if (selectedNodes.has(item)) selectedNodes.delete(item);
+    else selectedNodes.add(item);
+  }
+  commonOnly = shared && selectedNodes.size>1;
+  showSelection();
+}
+
+function refreshSelection(keep) {
+  if (!keep) selectedNodes.clear();
+  else {
+    const available = new Set(nodes);
+    for (const n of selectedNodes) if (!available.has(n)) selectedNodes.delete(n);
+  }
+  showSelection();
+}
+
+function showSelection() {
+  const selection = [...selectedNodes];
+  if (selection.length<2) commonOnly = false;
+  const common = commonOnly ? commonLinks(selection) : null;
+  byId('common-count').textContent = common ? '共同关联 · '+common.count+' '+common.unit : '';
+  const item = selected = selection.at(-1);
+  const contributors = selection.flatMap(n=>n.participants || [n]);
+  const selectedRegions = new Set(contributors.map(i=>i.region));
+  const topics = new Set(common ? [...common.works].flatMap(w=>w.stages)
+    : selection.flatMap(n=>n.stages || n.works.flatMap(p=>p.stages)));
+  mapLayer.selectAll('path').attr('stroke',d=>selectedRegions.has(d.properties.name) ? '#d56d12' : 'white')
+    .attr('stroke-width',d=>selectedRegions.has(d.properties.name) ? 2 : 0.7);
   d3.selectAll('.industry-bar').attr('stroke',d=>topics.has(d.row.name) ? '#d56d12' : 'none').attr('stroke-width',2);
   lens.selectAll('*').remove();
   tip.hidden = true;
-  draw();
+  draw(common);
   detail.replaceChildren();
   detail.scrollTop = 0;
   byId('back').hidden = !item;
+  if (selection.length>1) {
+    byId('heading').textContent = '已选 '+selection.length+' 个节点';
+    textElement('p',common ? (common.count ? '仅显示共同关联。' : '当前范围内没有共同关联。')+'Ctrl + 右键增减节点，单击查看详情。'
+      : '高亮显示所选节点及其直接关联。点击名称查看详情，Ctrl 点击移出选择。');
+    return list(selection);
+  }
   byId('heading').textContent = item ? names[item.kind]+'详情' : '关联证据';
   if (!item) {
     if (!nodes.length) return textElement('p','没有匹配记录，请调整筛选条件。');
@@ -456,7 +625,7 @@ function select(item) {
   if (item.alias) textElement('small',item.name);
   if (item.kind==='institution' || item.kind==='paper') source('OpenAlex ↗',item.id);
   if (item.kind==='patent') {
-    textElement('p',[item.id,'申请日 '+item.date,item.ipc,...item.stages].filter(Boolean).join(' · '));
+    textElement('p',[item.id,'申请日 '+item.date,item.ipc,...item.stages,item.scopeNote].filter(Boolean).join(' · '));
     if (item.applicants) textElement('p','申请人原文 · '+item.applicants);
     textElement('small','来源记录 · '+item.sources.join('、'));
     for (const [company,sources] of item.evidence) {
@@ -479,6 +648,7 @@ function select(item) {
     return;
   }
   textElement('p',[item.country,item.type].filter(Boolean).join(' · '));
+  if (item.kind==='company') showCompanyLinks(item);
   for (const kind of ['patent','paper']) {
     const works = item.works.filter(w=>w.kind===kind).reverse();
     if (!works.length) continue;
@@ -490,7 +660,9 @@ function select(item) {
 
 function pick(event) {
   const [x,y] = transform.invert(d3.pointer(event,overlay.node()));
-  if (selected && Math.hypot(selected.position[0]-x,selected.position[1]-y) <= selected.radius) return selected;
+  for (const n of selectedNodes) {
+    if (Math.hypot(n.position[0]-x,n.position[1]-y) <= n.radius) return n;
+  }
   const node = index.find(x,y);
   if (node && Math.hypot(node.position[0]-x,node.position[1]-y) <= node.radius+3/transform.k) return node;
   return null;
@@ -530,7 +702,8 @@ function hoverNode(event,hit) {
   overlay.style('cursor',hit ? 'pointer' : 'grab');
   tip.hidden = !hit;
   if (!hit) return;
-  tip.textContent = (hit.alias || hit.name)+' · '+(hit.date || hit.works.length+' 条关联');
+  tip.textContent = (hit.alias || hit.name)+' · '+(hit.date || hit.works.length+' 项成果')+
+    (family.byCompany.has(hit) ? ' · '+family.byCompany.get(hit).length+' 条母子公司关系' : '');
   const [x,y] = d3.pointer(event,overlay.node());
   tip.style.left = Math.min(x+12,width-tip.offsetWidth-6)+'px';
   tip.style.top = Math.max(4,y-tip.offsetHeight-10)+'px';
@@ -545,21 +718,81 @@ function navigateMini(event) {
   overlay.call(zoom.translateTo,x*width/280,y*height/100);
 }
 
+// Keep navigation independent of selection and filter history.
+function enableHistory(settle) {
+  // Restore the relation mode before rebuilding dataset totals and year choices.
+  const controls = ['subsidiaries','dataset','query','year','scope','linked','engine','map-mode',
+    'retain-stage','retain-region','lens','radius'].map(byId);
+  const key = n => n.kind+':'+n.id;
+  const lookup = new Map();
+  for (const {child,parent} of companyPairs) {
+    lookup.set(key(child),child);
+    lookup.set(key(parent),parent);
+  }
+  for (const work of allRecords) {
+    lookup.set(key(work),work);
+    for (const actor of work.participants) lookup.set(key(actor),actor);
+  }
+  const field = control => control.type==='checkbox' ? 'checked' : 'value';
+  function capture() {
+    return {
+      settings:Object.fromEntries(controls.map(c=>[c.id,c[field(c)]])),
+      primary, commonOnly, stages:[...stages], regions:[...regions], selection:[...selectedNodes].map(key)
+    };
+  }
+  function restore(state) {
+    const currentView = transform;
+    const datasetChanged = byId('dataset').value!==state.settings.dataset ||
+      showCompanies()!==state.settings.subsidiaries;
+    for (const control of controls) {
+      control[field(control)] = state.settings[control.id];
+      if (control.id==='dataset' && datasetChanged) chooseDataset();
+    }
+    stages.clear();
+    regions.clear();
+    selectedNodes.clear();
+    state.stages.forEach(s=>stages.add(s));
+    state.regions.forEach(r=>regions.add(r));
+    state.selection.forEach(id=>selectedNodes.add(lookup.get(id)));
+    commonOnly = state.commonOnly;
+    selected = [...selectedNodes].at(-1);
+    if (primary!==state.primary) promote(state.primary);
+    else layout(selected);
+    // Rebuilding the layout can reset the timeline to identity.
+    if (transform!==currentView) overlay.call(zoom.transform,currentView);
+  }
+  ScienceHistory.create({capture,restore,settle,undoButton:byId('undo'),redoButton:byId('redo')});
+}
+
 async function start() {
   if (useLibra) {
     document.title = 'Libra+ · '+document.title;
     document.querySelector('header .tag').textContent = '科产双链 · Libra+';
-    byId('interaction-version').href = 'science.html';
+    byId('interaction-version').href = 'science.html?interaction=classic';
     byId('interaction-version').textContent = '原版 ↗';
   }
-  const [science,world,sample,bridge,extra,supplement] = await Promise.all([
-    d3.json('science.json'),d3.json('science-world.json'),d3.json('data-3000.json'),d3.json('bridge.json'),
-    d3.json('patent-extra.json'),d3.json('paper-extension.json')
+  const [science,china,sample,bridge,extra,supplement,institutionProvinces] = await Promise.all([
+    d3.json('science.json'),d3.json('china-provinces.json'),d3.json('data-3000.json'),d3.json('bridge.json'),
+    d3.json('patent-extra.json'),d3.json('paper-extension.json'),d3.json('science-provinces.json')
   ]);
   science.papers.push(...supplement.papers);
   science.institutions.push(...supplement.institutions);
-  prepare(science,sample,bridge,extra);
+  const versionURL = new URL(location.href);
+  const legacy = versionURL.searchParams.get('classification') === 'legacy';
+  versionURL.searchParams.set('classification',legacy ? 'v3' : 'legacy');
+  byId('switch-classification').href = versionURL.href;
+  byId('switch-classification').textContent = legacy ? '当前为原分类，切换至新版' : '当前为新版分类，切换至原版';
+  prepare(science,sample,bridge,extra,legacy ? null : await d3.json('science-stages.json'));
+  locateParticipants(china,sample,allRecords,institutionProvinces);
+  byId('dataset').onchange = () => {
+    chooseDataset();
+    layout();
+  };
   byId('engine').onchange = () => layout(selected);
+  byId('subsidiaries').onchange = () => {
+    updateTotals();
+    layout(selected);
+  };
   byId('map-mode').onchange = () => layout(selected);
   renderer = GreenTimeline.create(byId('surface'),plot.clientWidth,plot.clientHeight);
   enableNavigation(overlay,zoom);
@@ -572,7 +805,7 @@ async function start() {
       region:(id,multi)=>toggle(regions,id,multi)
     });
   } else {
-    overlay.on('click',event => select(pick(event)))
+    overlay.on('click',event => select(pick(event),event.ctrlKey))
       .on('pointerleave',clearHover)
       .on('pointermove',event => {
         const hit = event.buttons ? null : pick(event);
@@ -584,6 +817,16 @@ async function start() {
       });
     mini.on('click',navigateMini);
   }
+  // Handle the gesture once, independent of when the browser opens its menu.
+  overlay.on('pointerdown.common',event=>{
+    if (!event.ctrlKey || event.button!==2) return;
+    const item = pick(event);
+    if (!item) return;
+    event.preventDefault();
+    select(item,true,true);
+  },{capture:true}).on('contextmenu.common',event=>{
+    if (event.ctrlKey && event.button===2 && pick(event)) event.preventDefault();
+  },{capture:true});
   byId('lens').onchange = clearHover;
   byId('readable').onclick = () => overlay.call(zoom.transform,d3.zoomIdentity.translate(-width*1.5,-height*1.5).scale(4));
   byId('plus').onclick = () => overlay.call(zoom.scaleBy,1.5);
@@ -591,18 +834,31 @@ async function start() {
   byId('fit').onclick = () => overlay.call(zoom.transform,d3.zoomIdentity);
   byId('back').onclick = () => select(null);
   let pending;
-  byId('filters').oninput = () => {
+  function settle() {
+    if (!pending) return;
     clearTimeout(pending);
-    pending = setTimeout(layout,150);
+    pending = null;
+    layout();
+  }
+  byId('filters').oninput = event => {
+    clearTimeout(pending);
+    pending = null;
+    if (event.target.id==='query') pending = setTimeout(settle,120);
+    else layout();
   };
-  byId('filters').onreset = () => {clearTimeout(pending);
+  byId('filters').onreset = () => {
+    clearTimeout(pending);
+    pending = null;
     byId('map-mode').value = '';
     stages.clear();
     regions.clear();
     byId('retain-stage').checked = byId('retain-region').checked = true;
-    requestAnimationFrame(()=>layout());};
+    // A user-triggered reset can run microtasks before the form restores defaults.
+    setTimeout(()=>layout(),0);
+  };
   byId('filters').onsubmit = event => event.preventDefault();
-  setupViews(world);
+  setupViews(china);
+  enableHistory(settle);
   new ResizeObserver(() => {
     if (width !== plot.clientWidth || height !== plot.clientHeight) layout(selected);
   }).observe(plot);
